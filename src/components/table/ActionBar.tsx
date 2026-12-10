@@ -1,10 +1,19 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUpDown, Lightbulb, Send, SkipForward, Smile, Zap } from 'lucide-react';
+import {
+  ArrowUpDown,
+  Lightbulb,
+  MessageSquare,
+  Send,
+  SkipForward,
+  Smile,
+  Zap,
+} from 'lucide-react';
 import React, { useState } from 'react';
 import { getComboDisplayName } from '../../engine/combinations';
 import type { EmoteId, EvaluatedCombo, SanitizedSeat } from '../../engine/types';
-import type { ActiveEmote } from '../../hooks/useGameController';
+import type { ActiveEmote, ActiveTaunt } from '../../hooks/useGameController';
 import { AvatarIcon } from '../../utils/avatars';
+import { TAUNT_MESSAGES } from '../../utils/taunts';
 import { TurnRing } from './TurnRing';
 
 const EMOTES: EmoteId[] = ['😂', '🔥', '😱', '👏', '🐷'];
@@ -23,11 +32,13 @@ interface ActionBarProps {
   turnDurationMs: number;
   turnRemainingMs: number;
   myEmote?: ActiveEmote;
+  myTaunt?: ActiveTaunt;
   onSort: () => void;
   onHint: () => void;
   onPass: () => void;
   onPlay: () => void;
   onSendEmote: (emote: EmoteId) => void;
+  onSendTaunt: (text: string) => void;
 }
 
 export function ActionBar({
@@ -44,18 +55,21 @@ export function ActionBar({
   turnDurationMs,
   turnRemainingMs,
   myEmote,
+  myTaunt,
   onSort,
   onHint,
   onPass,
   onPlay,
   onSendEmote,
+  onSendTaunt,
 }: ActionBarProps): React.ReactElement {
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
+  const [tauntMenuOpen, setTauntMenuOpen] = useState(false);
 
   return (
     <div className="relative z-20 mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 px-2 sm:px-4">
-      {/* Local Player Mini HUD + Emote Picker */}
-      <div className="relative flex items-center gap-2 rounded-2xl border border-white/10 bg-black/40 px-2.5 py-1.5 backdrop-blur-md">
+      {/* Local Player Mini HUD + Emote & Quick Taunt Pickers */}
+      <div className="relative flex items-center gap-1.5 sm:gap-2 rounded-2xl border border-white/10 bg-black/40 px-2.5 py-1.5 backdrop-blur-md">
         <TurnRing
           active={isMyTurn}
           turnSeq={turnSeq}
@@ -68,7 +82,7 @@ export function ActionBar({
         </TurnRing>
 
         <div className="hidden xs:block sm:block leading-tight">
-          <div className="max-w-[96px] truncate text-xs font-bold text-white">
+          <div className="max-w-[92px] truncate text-xs font-bold text-white">
             {mySeat.nickname}
           </div>
           <div className="font-mono-code text-[10px] font-semibold text-amber-300">
@@ -79,12 +93,29 @@ export function ActionBar({
         <button
           type="button"
           id="btn-emote-menu"
-          onClick={() => setEmoteMenuOpen((v) => !v)}
+          onClick={() => {
+            setEmoteMenuOpen((v) => !v);
+            setTauntMenuOpen(false);
+          }}
           className="ml-0.5 rounded-xl border border-white/10 bg-white/10 p-1.5 text-amber-200 transition hover:bg-white/20 cursor-pointer"
           title="Gửi biểu cảm"
           aria-label="Gửi biểu cảm"
         >
           <Smile className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          id="btn-taunt-menu"
+          onClick={() => {
+            setTauntMenuOpen((v) => !v);
+            setEmoteMenuOpen(false);
+          }}
+          className="rounded-xl border border-white/10 bg-white/10 p-1.5 text-emerald-200 transition hover:bg-white/20 cursor-pointer"
+          title="Gửi câu thoại nhanh"
+          aria-label="Gửi câu thoại nhanh"
+        >
+          <MessageSquare className="h-4 w-4" />
         </button>
 
         {/* My Floating Emote */}
@@ -93,11 +124,27 @@ export function ActionBar({
             <motion.div
               key={myEmote.id}
               initial={{ opacity: 0, scale: 0.4, y: 8 }}
-              animate={{ opacity: 1, scale: 1.1, y: -38 }}
-              exit={{ opacity: 0, scale: 0.7, y: -52 }}
+              animate={{ opacity: 1, scale: 1.1, y: -42 }}
+              exit={{ opacity: 0, scale: 0.7, y: -56 }}
               className="pointer-events-none absolute left-3 top-0 z-40 flex h-10 w-10 items-center justify-center rounded-2xl border border-amber-300/45 bg-[#082219]/95 text-2xl shadow-xl"
             >
               {myEmote.emote}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* My Floating Taunt Speech Bubble */}
+        <AnimatePresence>
+          {myTaunt && (
+            <motion.div
+              key={myTaunt.id}
+              initial={{ opacity: 0, scale: 0.75, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: myEmote ? -82 : -44 }}
+              exit={{ opacity: 0, scale: 0.85, y: -58 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+              className="pointer-events-none absolute left-2 top-0 z-40 max-w-[210px] whitespace-nowrap rounded-2xl rounded-bl-sm border border-amber-300/50 bg-[#fffdf7] px-3 py-1.5 text-xs font-extrabold text-[#12261e] shadow-xl"
+            >
+              {myTaunt.text}
             </motion.div>
           )}
         </AnimatePresence>
@@ -122,6 +169,32 @@ export function ActionBar({
                   className="flex h-9 w-9 items-center justify-center rounded-xl text-xl transition hover:scale-115 hover:bg-white/10 cursor-pointer"
                 >
                   {em}
+                </button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Quick Taunt Popover */}
+        <AnimatePresence>
+          {tauntMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 8, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.94 }}
+              className="hud-panel absolute bottom-full left-0 mb-2 flex w-56 flex-col gap-1 rounded-2xl p-1.5 z-50"
+            >
+              {TAUNT_MESSAGES.map((text) => (
+                <button
+                  key={text}
+                  type="button"
+                  onClick={() => {
+                    onSendTaunt(text);
+                    setTauntMenuOpen(false);
+                  }}
+                  className="rounded-xl px-3 py-2 text-left text-xs font-semibold text-emerald-50 transition hover:bg-amber-400/20 hover:text-amber-200 cursor-pointer"
+                >
+                  {text}
                 </button>
               ))}
             </motion.div>

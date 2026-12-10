@@ -350,4 +350,49 @@ describe('GameEngine rules, sanitization, and Cóng', () => {
     expect(engine.tableCombo).toBeNull();
     expect(engine.currentTurnSeat as SeatIndex).toBe(1);
   });
+
+  it('tracks last 8 moves in tablePlayHistory, chop victimSeat, and playedTwos', () => {
+    const engine = new GameEngine('HIST', 'host-1', 'Host', 'dragon');
+    engine.setRules(TLMN);
+    engine.roundNumber = 1;
+    engine.phase = 'PLAYING';
+    engine.currentTurnSeat = 0;
+
+    engine.seats[0].hand = [c(3, 0), c(7, 0), c(11, 0), c(15, 0), c(4, 1)];
+    engine.seats[1].hand = [c(4, 0), c(8, 0), c(12, 0), c(15, 3), c(5, 1)];
+    engine.seats[2].hand = [
+      c(5, 0),
+      c(9, 0),
+      c(13, 0),
+      c(6, 1),
+      c(6, 2),
+      c(7, 1),
+      c(7, 2),
+      c(8, 1),
+      c(8, 2),
+    ];
+    engine.seats[3].hand = [c(6, 0), c(10, 0), c(14, 0), c(9, 1)];
+
+    // 10 plays across tricks to verify slice(-7) retains 8 entries and records 2s + chop victim
+    expect(engine.playCards(0, ['3-0'], 1000).ok).toBe(true);
+    expect(engine.playCards(1, ['4-0'], 1100).ok).toBe(true);
+    expect(engine.playCards(2, ['5-0'], 1200).ok).toBe(true);
+    expect(engine.playCards(3, ['6-0'], 1300).ok).toBe(true);
+    expect(engine.playCards(0, ['7-0'], 1400).ok).toBe(true);
+    expect(engine.playCards(1, ['8-0'], 1500).ok).toBe(true);
+    expect(engine.playCards(2, ['9-0'], 1600).ok).toBe(true);
+    expect(engine.playCards(3, ['10-0'], 1700).ok).toBe(true);
+    expect(engine.playCards(0, ['15-0'], 1800).ok).toBe(true); // 2♠
+    expect(engine.playCards(1, ['15-3'], 1900).ok).toBe(true); // 2♥
+    expect(
+      engine.playCards(2, ['6-1', '6-2', '7-1', '7-2', '8-1', '8-2'], 2000).ok,
+    ).toBe(true); // 3 Đôi thông chops 2♥ played by seat 1
+
+    const state = engine.getSanitizedStateForPlayer(0);
+    expect(state.tablePlayHistory).toHaveLength(8);
+    expect(state.playedTwos.map((x) => x.id)).toEqual(['15-0', '15-3']);
+    const last = state.tablePlayHistory[state.tablePlayHistory.length - 1];
+    expect(last.isChop).toBe(true);
+    expect(last.victimSeat).toBe(1);
+  });
 });

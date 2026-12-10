@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Bot, WifiOff } from 'lucide-react';
 import React from 'react';
 import type { SanitizedSeat } from '../../engine/types';
-import type { ActiveEmote } from '../../hooks/useGameController';
+import type { ActiveEmote, ActiveTaunt } from '../../hooks/useGameController';
 import { AvatarIcon } from '../../utils/avatars';
 import { CardBack } from '../cards/CardBack';
 import { TurnRing } from './TurnRing';
@@ -16,6 +16,7 @@ interface OpponentSeatProps {
   turnDurationMs: number;
   turnRemainingMs: number;
   emote?: ActiveEmote;
+  taunt?: ActiveTaunt;
 }
 
 export function OpponentSeat({
@@ -27,6 +28,7 @@ export function OpponentSeat({
   turnDurationMs,
   turnRemainingMs,
   emote,
+  taunt,
 }: OpponentSeatProps): React.ReactElement {
   if (seat.slotType === 'OPEN') {
     return (
@@ -52,10 +54,12 @@ export function OpponentSeat({
         ? 'left-full ml-2 top-1/2 -translate-y-1/2'
         : 'right-full mr-2 top-1/2 -translate-y-1/2';
 
-  const passBadgePos =
+  const tauntBubblePos =
     position === 'top'
-      ? 'top-full mt-1.5 left-1/2 -translate-x-1/2'
-      : 'top-full mt-1.5 left-1/2 -translate-x-1/2';
+      ? 'top-full mt-3 left-1/2 -translate-x-1/2'
+      : position === 'left'
+        ? 'left-full ml-2.5 top-2 rounded-tl-sm'
+        : 'right-full mr-2.5 top-2 rounded-tr-sm';
 
   return (
     <div className="relative flex flex-col items-center">
@@ -171,7 +175,7 @@ export function OpponentSeat({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.8, y: -4 }}
             transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-            className={`pointer-events-none absolute z-20 whitespace-nowrap rounded-full border border-white/20 bg-black/80 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-200 shadow-lg backdrop-blur-xs ${passBadgePos}`}
+            className="pointer-events-none absolute top-full mt-1.5 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/20 bg-black/80 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-200 shadow-lg backdrop-blur-xs"
           >
             Bỏ lượt
           </motion.div>
@@ -190,6 +194,22 @@ export function OpponentSeat({
             className={`pointer-events-none absolute z-30 flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-300/40 bg-[#082219]/95 text-2xl shadow-xl ${emoteBubblePos}`}
           >
             {emote.emote}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Taunt Speech Bubble */}
+      <AnimatePresence>
+        {taunt && (
+          <motion.div
+            key={taunt.id}
+            initial={{ opacity: 0, scale: 0.75, y: 6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.85, y: -8 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+            className={`pointer-events-none absolute z-30 max-w-[180px] whitespace-nowrap rounded-2xl border border-amber-300/50 bg-[#fffdf7] px-2.5 py-1 text-[11px] font-extrabold text-[#12261e] shadow-xl ${tauntBubblePos}`}
+          >
+            {taunt.text}
           </motion.div>
         )}
       </AnimatePresence>

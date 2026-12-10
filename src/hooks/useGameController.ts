@@ -21,10 +21,21 @@ import {
   setUrlRoomCode,
   type PlayerProfile,
 } from '../utils/storage';
+import {
+  applyTableTheme,
+  getStoredTheme,
+  type TableThemeId,
+} from '../utils/theme';
+import { voiceEngine } from '../utils/voice';
 
 export interface ActiveEmote {
   id: string;
   emote: EmoteId;
+}
+
+export interface ActiveTaunt {
+  id: string;
+  text: string;
 }
 
 export function useGameController() {
@@ -39,9 +50,18 @@ export function useGameController() {
   const [activeEmotes, setActiveEmotes] = useState<
     Partial<Record<SeatIndex, ActiveEmote>>
   >({});
+  const [activeTaunts, setActiveTaunts] = useState<
+    Partial<Record<SeatIndex, ActiveTaunt>>
+  >({});
   const [activeBanner, setActiveBanner] = useState<GameBanner | null>(null);
   const [soundMuted, setSoundMuted] = useState<boolean>(() =>
     soundEngine.isMuted(),
+  );
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() =>
+    voiceEngine.isEnabled(),
+  );
+  const [tableTheme, setTableThemeState] = useState<TableThemeId>(() =>
+    getStoredTheme(),
   );
 
   const engineRef = useRef<GameEngine | null>(null);
@@ -55,6 +75,7 @@ export function useGameController() {
   const toastTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const emoteTimersRef = useRef<Partial<Record<SeatIndex, number>>>({});
+  const tauntTimersRef = useRef<Partial<Record<SeatIndex, number>>>({});
 
   const prevRoundRef = useRef(0);
   const prevTurnSeqRef = useRef(0);
@@ -110,6 +131,28 @@ export function useGameController() {
       });
     }, 2600);
   }, []);
+
+  const triggerTaunt = useCallback(
+    (seatIndex: SeatIndex, text: string, id: string) => {
+      soundEngine.playEmotePop();
+      setActiveTaunts((prev) => ({
+        ...prev,
+        [seatIndex]: { id, text },
+      }));
+      const oldTimer = tauntTimersRef.current[seatIndex];
+      if (oldTimer !== undefined) {
+        window.clearTimeout(oldTimer);
+      }
+      tauntTimersRef.current[seatIndex] = window.setTimeout(() => {
+        setActiveTaunts((prev) => {
+          const next = { ...prev };
+          delete next[seatIndex];
+          return next;
+        });
+      }, 3200);
+    },
+    [],
+  );
 
   const triggerBanner = useCallback((banner: GameBanner) => {
     if (prevBannerIdRef.current === banner.id) return;
@@ -170,9 +213,12 @@ export function useGameController() {
         prevLastActionsRef.current[seat.seatIndex] = seat.lastAction;
       }
 
-      // Banner display
+      // Banner display + Vietnamese voice callouts
+      let announcedBannerThisTick = false;
       if (nextState.lastBanner && nextState.lastBanner.id !== prevBannerIdRef.current) {
         triggerBanner(nextState.lastBanner);
+        voiceEngine.announceBanner(nextState.lastBanner.kind);
+        announcedBannerThisTick = true;
         if (nextState.lastBanner.kind === 'TOI_TRANG' || nextState.lastBanner.kind === 'CONG') {
           soundEngine.playChopImpact();
         }
@@ -188,7 +234,7 @@ export function useGameController() {
       }
       prevTurnSeqRef.current = nextState.turnSeq;
 
-      // Victory / defeat sound on round end
+      // Victory / defeat sound + "Nhất rồi!" voice callout on round end
       if (
         nextState.phase === 'ROUND_END' &&
         prevPhaseRef.current !== 'ROUND_END' &&
@@ -199,8 +245,14 @@ export function useGameController() {
         );
         if (mine?.placement === 1) {
           soundEngine.playVictoryFanfare();
+          if (!announcedBannerThisTick) {
+            voiceEngine.announceFirstPlace();
+          }
         } else {
           soundEngine.playDefeatTone();
+          if (!announcedBannerThisTick) {
+            voiceEngine.announceFirstPlace();
+          }
         }
       }
       prevPhaseRef.current = nextState.phase;
@@ -356,6 +408,20 @@ export function useGameController() {
     setSoundMuted(next);
   }, []);
 
+  const toggleVoiceEnabled = useCallback(() => {
+    const next = voiceEngine.toggleEnabled();
+    setVoiceEnabled(next);
+  }, []);
+
+  const setTableTheme = useCallback((theme: TableThemeId) => {
+    setTableThemeState(theme);
+    applyTableTheme(theme);
+  }, []);
+
+  useEffect(() => {
+    applyTableTheme(tableTheme);
+  }, [tableTheme]);
+
   const leaveRoom = useCallback(() => {
     clearTimers();
     if (peerRef.current) {
@@ -373,6 +439,7 @@ export function useGameController() {
     setRoomState(null);
     setActiveBanner(null);
     setActiveEmotes({});
+    setActiveTaunts({});
     setConnectionStatus('idle');
     setConnectionError(null);
     setActiveGuestRoom(null);
@@ -461,6 +528,17 @@ export function useGameController() {
               emote: intent.emote,
               id,
             });
+          } else if (intent.type === 'SEND_TAUNT') {
+            const cleanText = String(intent.text).trim().slice(0, 48);
+            if (!cleanText) return;
+            const id = `tn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            triggerTaunt(boundSeat, cleanText, id);
+            peerRef.current?.broadcastHostMessage({
+              type: 'TAUNT_EVENT',
+              seatIndex: boundSeat,
+              text: cleanText,
+              id,
+            });
           }
         },
         onGuestDisconnected: (seatIndex) => {
@@ -471,7 +549,7 @@ export function useGameController() {
         },
       });
     },
-    [triggerEmote],
+    [triggerEmote, triggerTaunt],
   );
 
   useEffect(() => {
@@ -556,6 +634,8 @@ export function useGameController() {
               setActiveGuestRoom(null);
             } else if (msg.type === 'EMOTE_EVENT') {
               triggerEmote(msg.seatIndex, msg.emote, msg.id);
+            } else if (msg.type === 'TAUNT_EVENT') {
+              triggerTaunt(msg.seatIndex, msg.text, msg.id);
             } else if (msg.type === 'BANNER_EVENT') {
               triggerBanner(msg.banner);
             } else if (msg.type === 'HOST_CLOSING') {
@@ -566,7 +646,7 @@ export function useGameController() {
         },
       );
     },
-    [applyStateWithEffects, leaveRoom, profile, showToast, triggerBanner, triggerEmote],
+    [applyStateWithEffects, leaveRoom, profile, showToast, triggerBanner, triggerEmote, triggerTaunt],
   );
 
   const joinRoomRef = useRef(joinRoom);
@@ -690,6 +770,28 @@ export function useGameController() {
     [triggerEmote],
   );
 
+  const sendTaunt = useCallback(
+    (text: string) => {
+      const cleanText = text.trim().slice(0, 48);
+      if (!cleanText) return;
+      if (isHostRef.current && engineRef.current) {
+        const id = `tn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        triggerTaunt(0, cleanText, id);
+        peerRef.current?.broadcastHostMessage({
+          type: 'TAUNT_EVENT',
+          seatIndex: 0,
+          text: cleanText,
+          id,
+        });
+        return;
+      }
+      if (peerRef.current) {
+        peerRef.current.sendGuestIntent({ type: 'SEND_TAUNT', text: cleanText });
+      }
+    },
+    [triggerTaunt],
+  );
+
   useEffect(() => {
     const urlCode = getUrlRoomCode();
     const activeGuestCode = getActiveGuestRoom();
@@ -721,9 +823,14 @@ export function useGameController() {
     connectionError,
     toastMessage,
     activeEmotes,
+    activeTaunts,
     activeBanner,
     soundMuted,
     toggleSoundMuted,
+    voiceEnabled,
+    toggleVoiceEnabled,
+    tableTheme,
+    setTableTheme,
     createRoom,
     quickPlayOffline,
     joinRoom,
@@ -736,5 +843,6 @@ export function useGameController() {
     passTurn,
     toggleReady,
     sendEmote,
+    sendTaunt,
   };
 }

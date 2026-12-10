@@ -1,0 +1,18 @@
+{
+  "name": "Tiến Lên Online — Miền Nam & Miền Trung",
+  "short_name": "Tiến Lên",
+  "description": "Chơi bài Tiến Lên Miền Nam & Miền Trung 4 người online không cần tài khoản hoặc đấu với Bot thông minh.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#04130e",
+  "theme_color": "#09281d",
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

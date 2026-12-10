@@ -18,7 +18,19 @@ interface PlayPileProps {
   isMyTurn: boolean;
   mySeat: SeatIndex;
   isDealing?: boolean;
+  impactBurstKey?: number;
 }
+
+const SPARKS = Array.from({ length: 16 }).map((_, idx) => {
+  const angle = (idx / 16) * Math.PI * 2;
+  const dist = idx % 2 === 0 ? 112 : 76;
+  return {
+    id: idx,
+    x: Math.round(Math.cos(angle) * dist),
+    y: Math.round(Math.sin(angle) * dist),
+    size: idx % 3 === 0 ? 9 : 6,
+  };
+});
 
 function seededRotation(seedStr: string, index: number): number {
   let hash = 0;
@@ -55,6 +67,7 @@ export function PlayPile({
   isMyTurn,
   mySeat,
   isDealing = false,
+  impactBurstKey = 0,
 }: PlayPileProps): React.ReactElement {
   const prevPlay =
     tablePlayHistory.length >= 2
@@ -72,9 +85,42 @@ export function PlayPile({
     <div className="relative flex min-h-[135px] sm:min-h-[168px] w-full max-w-xl flex-col items-center justify-center px-2">
       {/* Subtle Felt Center Medallion Ring */}
       <div
-        className="pointer-events-none absolute h-36 w-64 sm:h-44 sm:w-80 rounded-full border border-amber-300/10 bg-emerald-950/20"
+        className="pointer-events-none absolute h-36 w-64 sm:h-44 sm:w-80 rounded-full border border-amber-300/10 bg-black/20"
         aria-hidden="true"
       />
+
+      {/* Golden Particle Burst VFX on Chop / Tứ Quý / Tới Trắng */}
+      <AnimatePresence>
+        {impactBurstKey > 0 && (
+          <motion.div
+            key={`burst-${impactBurstKey}`}
+            initial={{ opacity: 1 }}
+            animate={{ opacity: 0 }}
+            transition={{ duration: 0.56, ease: 'easeOut' }}
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+            aria-hidden="true"
+          >
+            {/* Expanding Gold Shockwave Ring */}
+            <motion.div
+              initial={{ scale: 0.3, opacity: 0.9 }}
+              animate={{ scale: 1.75, opacity: 0 }}
+              transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+              className="absolute h-28 w-28 rounded-full border-2 border-amber-300 shadow-[0_0_28px_rgba(245,208,97,0.85)]"
+            />
+            {/* Radial Golden Sparks */}
+            {SPARKS.map((sp) => (
+              <motion.span
+                key={sp.id}
+                initial={{ x: 0, y: 0, scale: 0.5, opacity: 1 }}
+                animate={{ x: sp.x, y: sp.y, scale: 1.15, opacity: 0 }}
+                transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
+                style={{ width: sp.size, height: sp.size }}
+                className="absolute rounded-full bg-gradient-to-br from-yellow-200 via-amber-400 to-orange-500 shadow-[0_0_12px_rgba(245,208,97,0.95)]"
+              />
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {isDealing ? null : tableCombo === null || !latestPlay ? (
         <div className="relative z-10 flex flex-col items-center gap-1.5 text-center">
@@ -89,8 +135,8 @@ export function PlayPile({
       ) : (
         <div className="relative z-10 flex flex-col items-center">
           <div className="relative flex items-center justify-center min-h-[96px] sm:min-h-[116px]">
-            {/* Previous trick dimmed underneath */}
-            {prevPlay && (
+            {/* Previous play in the same trick dimmed underneath */}
+            {prevPlay && !latestPlay.isNewTrick && (
               <div
                 className="pointer-events-none absolute -translate-y-3 -translate-x-4 flex items-center opacity-35 scale-90"
                 aria-hidden="true"

@@ -42,14 +42,20 @@ export function App(): React.ReactElement {
     <GameTable
       roomState={ctrl.roomState}
       activeEmotes={ctrl.activeEmotes}
+      activeTaunts={ctrl.activeTaunts}
       activeBanner={ctrl.activeBanner}
       toastMessage={ctrl.toastMessage}
       soundMuted={ctrl.soundMuted}
+      voiceEnabled={ctrl.voiceEnabled}
+      tableTheme={ctrl.tableTheme}
       onToggleMute={ctrl.toggleSoundMuted}
+      onToggleVoice={ctrl.toggleVoiceEnabled}
+      onSetTheme={ctrl.setTableTheme}
       onLeave={ctrl.leaveRoom}
       onPlayCards={ctrl.playCards}
       onPassTurn={ctrl.passTurn}
       onSendEmote={ctrl.sendEmote}
+      onSendTaunt={ctrl.sendTaunt}
       onNewRound={ctrl.startRound}
       onReturnToLobby={ctrl.returnToLobby}
     />

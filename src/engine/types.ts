@@ -100,6 +100,8 @@ export interface TablePlayEntry {
   seatIndex: SeatIndex;
   combo: EvaluatedCombo;
   isChop: boolean;
+  victimSeat?: SeatIndex;
+  isNewTrick?: boolean;
 }
 
 export interface SanitizedSeat {
@@ -135,6 +137,7 @@ export interface SanitizedRoomState {
   turnRemainingMs: number;
   tableCombo: EvaluatedCombo | null;
   tablePlayHistory: TablePlayEntry[];
+  playedTwos: Card[];
   lastPlayedBy: SeatIndex | null;
   mustIncludeCardId: string | null;
   lastBanner: GameBanner | null;

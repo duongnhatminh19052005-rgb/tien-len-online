@@ -83,6 +83,7 @@ export class GameEngine {
   turnStartTimeMs = 0;
   tableCombo: EvaluatedCombo | null = null;
   tablePlayHistory: TablePlayEntry[] = [];
+  playedTwos: Card[] = [];
   lastPlayedBy: SeatIndex | null = null;
   mustIncludeCardId: string | null = null;
   lastBanner: GameBanner | null = null;
@@ -303,6 +304,7 @@ export class GameEngine {
     this.nextFinishRank = 1;
     this.tableCombo = null;
     this.tablePlayHistory = [];
+    this.playedTwos = [];
     this.lastPlayedBy = null;
     this.mustIncludeCardId = null;
     this.lastBanner = null;
@@ -586,13 +588,20 @@ export class GameEngine {
 
     this.tableCombo = combo;
     this.lastPlayedBy = seatIndex;
+    for (const card of combo.cards) {
+      if (card.rank === 15 && !this.playedTwos.some((t) => t.id === card.id)) {
+        this.playedTwos.push(card);
+      }
+    }
     this.tablePlayHistory = [
-      ...this.tablePlayHistory.slice(-2),
+      ...this.tablePlayHistory.slice(-7),
       {
         id: this.nextId('play'),
         seatIndex,
         combo,
         isChop: chop,
+        victimSeat: chop && prevPlayer !== null ? prevPlayer : undefined,
+        isNewTrick: prevCombo === null,
       },
     ];
 
@@ -910,6 +919,7 @@ export class GameEngine {
     this.phase = 'LOBBY';
     this.tableCombo = null;
     this.tablePlayHistory = [];
+    this.playedTwos = [];
     this.currentTurnSeat = null;
     this.lastPlayedBy = null;
     this.mustIncludeCardId = null;
@@ -972,6 +982,7 @@ export class GameEngine {
       turnRemainingMs: remainingMs,
       tableCombo: this.tableCombo ? { ...this.tableCombo } : null,
       tablePlayHistory: [...this.tablePlayHistory],
+      playedTwos: [...this.playedTwos],
       lastPlayedBy: this.lastPlayedBy,
       mustIncludeCardId:
         this.currentTurnSeat === viewerSeat ? this.mustIncludeCardId : null,

@@ -3,7 +3,11 @@ import {
   BookOpen,
   Check,
   Copy,
+  History,
   LogOut,
+  Mic,
+  MicOff,
+  Palette,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -21,10 +25,12 @@ import type {
   SanitizedRoomState,
   SeatIndex,
 } from '../../engine/types';
-import type { ActiveEmote } from '../../hooks/useGameController';
+import type { ActiveEmote, ActiveTaunt } from '../../hooks/useGameController';
 import { soundEngine } from '../../utils/sound';
+import { TABLE_THEMES, type TableThemeId } from '../../utils/theme';
 import { ActionBar } from './ActionBar';
 import { DealingOverlay } from './DealingOverlay';
+import { MoveHistoryDrawer } from './MoveHistoryDrawer';
 import { OpponentSeat } from './OpponentSeat';
 import { PlayerHand } from './PlayerHand';
 import { PlayPile } from './PlayPile';
@@ -35,14 +41,20 @@ import { SpecialBanner } from './SpecialBanner';
 interface GameTableProps {
   roomState: SanitizedRoomState;
   activeEmotes: Partial<Record<SeatIndex, ActiveEmote>>;
+  activeTaunts: Partial<Record<SeatIndex, ActiveTaunt>>;
   activeBanner: GameBanner | null;
   toastMessage: string | null;
   soundMuted: boolean;
+  voiceEnabled: boolean;
+  tableTheme: TableThemeId;
   onToggleMute: () => void;
+  onToggleVoice: () => void;
+  onSetTheme: (theme: TableThemeId) => void;
   onLeave: () => void;
   onPlayCards: (cardIds: string[]) => boolean;
   onPassTurn: () => boolean;
   onSendEmote: (emote: EmoteId) => void;
+  onSendTaunt: (text: string) => void;
   onNewRound: () => void;
   onReturnToLobby: () => void;
 }
@@ -50,14 +62,20 @@ interface GameTableProps {
 export function GameTable({
   roomState,
   activeEmotes,
+  activeTaunts,
   activeBanner,
   toastMessage,
   soundMuted,
+  voiceEnabled,
+  tableTheme,
   onToggleMute,
+  onToggleVoice,
+  onSetTheme,
   onLeave,
   onPlayCards,
   onPassTurn,
   onSendEmote,
+  onSendTaunt,
   onNewRound,
   onReturnToLobby,
 }: GameTableProps): React.ReactElement {
@@ -68,8 +86,11 @@ export function GameTable({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [hintIndex, setHintIndex] = useState<number>(-1);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [shakeKey, setShakeKey] = useState(0);
+  const [shaking, setShaking] = useState(false);
+  const [impactBurstKey, setImpactBurstKey] = useState(0);
   const [dealtRound, setDealtRound] = useState(0);
 
   const prevRoundRef = useRef(roomState.roundNumber);
@@ -129,17 +150,29 @@ export function GameTable({
     setHintIndex(-1);
   }, [roomState.myHand, roomState.roundNumber, sortMode]);
 
-  // Trigger chop micro-shake on Chặt banners
+  // Trigger 250ms table screen-shake + golden particle burst on dramatic chops/combos
   useEffect(() => {
     if (
       activeBanner &&
       (activeBanner.kind === 'CHOP' ||
         activeBanner.kind === 'DOUBLE_CHOP' ||
+        activeBanner.kind === 'FOUR_OF_A_KIND' ||
+        activeBanner.kind === 'FOUR_CONSECUTIVE_PAIRS' ||
         activeBanner.kind === 'TOI_TRANG') &&
       activeBanner.id !== prevBannerShakeRef.current
     ) {
       prevBannerShakeRef.current = activeBanner.id;
-      setShakeKey((k) => k + 1);
+      const startTimer = window.setTimeout(() => {
+        setShaking(true);
+        setImpactBurstKey((k) => k + 1);
+      }, 0);
+      const stopTimer = window.setTimeout(() => {
+        setShaking(false);
+      }, 260);
+      return () => {
+        window.clearTimeout(startTimer);
+        window.clearTimeout(stopTimer);
+      };
     }
   }, [activeBanner]);
 
@@ -404,20 +437,22 @@ export function GameTable({
           roomState.rules.tlmtSubRule === 'SAME_SUIT' ? 'Đồng Chất' : 'Đồng Màu'
         }`;
 
+  const currentThemeDef =
+    TABLE_THEMES.find((t) => t.id === tableTheme) ?? TABLE_THEMES[0];
+
   return (
     <div
-      key={shakeKey}
       className={`felt-table flex h-[100dvh] w-full flex-col justify-between overflow-hidden px-2 pt-2 pb-2 sm:px-5 sm:pt-3 sm:pb-3 ${
-        shakeKey > 0 ? 'animate-chop-shake' : ''
+        shaking ? 'animate-chop-shake' : ''
       }`}
     >
       {/* Top HUD Bar */}
-      <header className="relative z-20 mx-auto flex w-full max-w-6xl items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2">
+      <header className="relative z-30 mx-auto flex w-full max-w-6xl items-center justify-between gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <button
             type="button"
             onClick={onLeave}
-            className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs font-semibold text-emerald-100 backdrop-blur-md transition hover:bg-white/15 cursor-pointer"
+            className="flex items-center gap-1 rounded-xl border border-white/10 bg-black/40 px-2 py-1.5 text-xs font-semibold text-emerald-100 backdrop-blur-md transition hover:bg-white/15 sm:px-2.5 cursor-pointer"
             title="Rời bàn"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -427,7 +462,7 @@ export function GameTable({
           <button
             type="button"
             onClick={handleCopyInvite}
-            className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-black/40 px-2.5 py-1.5 text-xs font-bold text-amber-200 backdrop-blur-md transition hover:bg-amber-400/15 cursor-pointer"
+            className="flex items-center gap-1 rounded-xl border border-amber-400/30 bg-black/40 px-2 py-1.5 text-[11px] font-bold text-amber-200 backdrop-blur-md transition hover:bg-amber-400/15 sm:gap-1.5 sm:px-2.5 sm:text-xs cursor-pointer"
             title="Sao chép link mời bạn"
           >
             <span className="font-mono-code tracking-wider">
@@ -440,16 +475,122 @@ export function GameTable({
             )}
           </button>
 
-          <span className="rounded-xl border border-white/10 bg-black/35 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100">
+          <span className="whitespace-nowrap rounded-xl border border-white/10 bg-black/35 px-2 py-1.5 text-[10px] font-bold text-emerald-100 sm:px-2.5 sm:text-[11px]">
             Ván {roomState.roundNumber}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <span className="rounded-xl border border-amber-400/25 bg-black/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 backdrop-blur-md">
+        <div className="relative flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <span className="hidden sm:inline-flex whitespace-nowrap rounded-xl border border-amber-400/25 bg-black/40 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 backdrop-blur-md">
             {ruleText}
           </span>
 
+          {/* Collapsible Move History Drawer Toggle */}
+          <button
+            type="button"
+            id="btn-move-history"
+            onClick={() => {
+              setHistoryOpen((v) => !v);
+              setThemeMenuOpen(false);
+            }}
+            className={`relative flex items-center gap-1 rounded-xl border p-1.5 text-xs font-bold backdrop-blur-md transition sm:px-2 cursor-pointer ${
+              historyOpen
+                ? 'border-amber-400/60 bg-amber-400/20 text-amber-200'
+                : 'border-white/10 bg-black/40 text-emerald-100 hover:bg-white/15'
+            }`}
+            title="Lịch sử đánh & Heo đã ra"
+            aria-label="Lịch sử đánh"
+          >
+            <History className="h-4 w-4 text-amber-300" />
+            <span className="hidden md:inline">Lịch sử</span>
+            {roomState.tablePlayHistory.length > 0 && (
+              <span className="font-mono-code absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-extrabold text-amber-950 shadow sm:static sm:h-auto sm:min-w-0 sm:bg-amber-400/25 sm:px-1.5 sm:text-[10px] sm:text-amber-200">
+                {roomState.tablePlayHistory.length}
+              </span>
+            )}
+          </button>
+
+          {/* Table Felt Theme Switcher */}
+          <div className="relative">
+            <button
+              type="button"
+              id="btn-theme-switcher"
+              onClick={() => {
+                setThemeMenuOpen((v) => !v);
+                setHistoryOpen(false);
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-black/40 p-1.5 text-emerald-100 backdrop-blur-md transition hover:bg-white/15 sm:px-2 cursor-pointer"
+              title={`Đổi mặt bàn (${currentThemeDef.label})`}
+              aria-label="Đổi màu bàn"
+            >
+              <Palette className="h-4 w-4 text-amber-300" />
+              <span
+                className="hidden h-2.5 w-2.5 rounded-full border border-white/40 sm:inline-block"
+                style={{ backgroundColor: currentThemeDef.swatch }}
+              />
+            </button>
+
+            <AnimatePresence>
+              {themeMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                  className="hud-panel absolute right-0 top-full mt-2 w-48 rounded-2xl p-1.5 shadow-2xl z-50"
+                >
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-200/65">
+                    Mặt bàn bài
+                  </div>
+                  {TABLE_THEMES.map((th) => {
+                    const active = tableTheme === th.id;
+                    return (
+                      <button
+                        key={th.id}
+                        type="button"
+                        data-theme-option={th.id}
+                        onClick={() => {
+                          onSetTheme(th.id);
+                          setThemeMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                          active
+                            ? 'bg-amber-400/20 text-amber-200'
+                            : 'text-emerald-50 hover:bg-white/10'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span
+                            className="h-3.5 w-3.5 rounded-full border border-white/40"
+                            style={{ backgroundColor: th.swatch }}
+                          />
+                          <span>{th.label}</span>
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 text-amber-300" />}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Voice Callout Toggle */}
+          <button
+            type="button"
+            id="btn-toggle-voice"
+            onClick={onToggleVoice}
+            className="rounded-xl border border-white/10 bg-black/40 p-1.5 text-emerald-100 backdrop-blur-md transition hover:bg-white/15 cursor-pointer"
+            title={voiceEnabled ? 'Tắt giọng đọc' : 'Bật giọng đọc'}
+            aria-label={voiceEnabled ? 'Tắt giọng đọc' : 'Bật giọng đọc'}
+          >
+            {voiceEnabled ? (
+              <Mic className="h-4 w-4 text-amber-300" />
+            ) : (
+              <MicOff className="h-4 w-4 text-white/45" />
+            )}
+          </button>
+
+          {/* SFX Mute Toggle */}
           <button
             type="button"
             id="btn-toggle-sound"
@@ -501,6 +642,7 @@ export function GameTable({
             turnDurationMs={roomState.turnDurationMs}
             turnRemainingMs={roomState.turnRemainingMs}
             emote={activeEmotes[topSeatIdx]}
+            taunt={activeTaunts[topSeatIdx]}
           />
         </div>
 
@@ -519,6 +661,7 @@ export function GameTable({
               turnDurationMs={roomState.turnDurationMs}
               turnRemainingMs={roomState.turnRemainingMs}
               emote={activeEmotes[leftSeatIdx]}
+              taunt={activeTaunts[leftSeatIdx]}
             />
           </div>
 
@@ -532,6 +675,7 @@ export function GameTable({
               isMyTurn={isMyTurn}
               mySeat={mySeat}
               isDealing={isDealing}
+              impactBurstKey={impactBurstKey}
             />
           </div>
 
@@ -548,6 +692,7 @@ export function GameTable({
               turnDurationMs={roomState.turnDurationMs}
               turnRemainingMs={roomState.turnRemainingMs}
               emote={activeEmotes[rightSeatIdx]}
+              taunt={activeTaunts[rightSeatIdx]}
             />
           </div>
         </div>
@@ -569,11 +714,13 @@ export function GameTable({
           turnDurationMs={roomState.turnDurationMs}
           turnRemainingMs={roomState.turnRemainingMs}
           myEmote={activeEmotes[mySeat]}
+          myTaunt={activeTaunts[mySeat]}
           onSort={handleSort}
           onHint={handleHint}
           onPass={handlePass}
           onPlay={handlePlay}
           onSendEmote={onSendEmote}
+          onSendTaunt={onSendTaunt}
         />
 
         <PlayerHand
@@ -591,6 +738,15 @@ export function GameTable({
           onDoubleClickCard={handleInstantCardPlay}
         />
       </footer>
+
+      {/* Collapsible Move History Drawer */}
+      <MoveHistoryDrawer
+        open={historyOpen}
+        history={roomState.tablePlayHistory}
+        playedTwos={roomState.playedTwos}
+        seats={roomState.seats}
+        onClose={() => setHistoryOpen(false)}
+      />
 
       {/* Action Validation / Info Toast */}
       <AnimatePresence>

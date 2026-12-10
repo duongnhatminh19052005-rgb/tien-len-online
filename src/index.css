@@ -5,6 +5,47 @@
     --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
     --font-display: 'Playfair Display', Georgia, serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+    /* Default Theme: Emerald Felt */
+    --table-bg: #04130e;
+    --felt-bg:
+      radial-gradient(ellipse 72% 62% at 50% 45%, rgba(25, 110, 80, 0.42) 0%, rgba(11, 52, 38, 0.25) 45%, rgba(3, 15, 11, 0.92) 100%),
+      radial-gradient(circle at 50% 42%, #134a37 0%, #09281d 54%, #04130e 100%);
+    --felt-rail-border: rgba(212, 175, 55, 0.16);
+    --hud-bg: rgba(7, 25, 19, 0.78);
+    --card-back-from: #124b38;
+    --card-back-to: #072219;
+    --card-back-accent: #d4af37;
+    --card-back-center: #0a2d22;
+    --card-back-border: rgba(245, 208, 97, 0.45);
+  }
+
+  :root[data-table-theme='crimson'] {
+    --table-bg: #160409;
+    --felt-bg:
+      radial-gradient(ellipse 72% 62% at 50% 45%, rgba(145, 25, 48, 0.42) 0%, rgba(72, 12, 24, 0.26) 45%, rgba(20, 4, 8, 0.94) 100%),
+      radial-gradient(circle at 50% 42%, #6b1223 0%, #330811 54%, #160409 100%);
+    --felt-rail-border: rgba(245, 208, 97, 0.2);
+    --hud-bg: rgba(34, 8, 15, 0.8);
+    --card-back-from: #6d1527;
+    --card-back-to: #2b070e;
+    --card-back-accent: #f3cc64;
+    --card-back-center: #3e0b16;
+    --card-back-border: rgba(245, 208, 97, 0.52);
+  }
+
+  :root[data-table-theme='obsidian'] {
+    --table-bg: #070b14;
+    --felt-bg:
+      radial-gradient(ellipse 72% 62% at 50% 45%, rgba(45, 72, 122, 0.36) 0%, rgba(18, 28, 52, 0.28) 45%, rgba(6, 9, 18, 0.95) 100%),
+      radial-gradient(circle at 50% 42%, #1b2842 0%, #0e1627 54%, #070b14 100%);
+    --felt-rail-border: rgba(148, 197, 255, 0.16);
+    --hud-bg: rgba(12, 18, 32, 0.82);
+    --card-back-from: #1e2d4a;
+    --card-back-to: #0b111e;
+    --card-back-accent: #e5c468;
+    --card-back-center: #121c30;
+    --card-back-border: rgba(212, 175, 55, 0.46);
   }
 
   html,
@@ -15,7 +56,7 @@
     margin: 0;
     padding: 0;
     font-family: var(--font-sans);
-    background-color: #04130e;
+    background-color: var(--table-bg);
     color: #f5f2eb;
     -webkit-tap-highlight-color: transparent;
   }
@@ -29,12 +70,11 @@
   font-family: var(--font-mono);
 }
 
-/* Luxury Dark-Emerald Casino Felt with Subtle Woven Grain & Lamp Vignette */
+/* Luxury Casino Felt with Subtle Woven Grain & Lamp Vignette */
 .felt-table {
   position: relative;
-  background:
-    radial-gradient(ellipse 72% 62% at 50% 45%, rgba(25, 110, 80, 0.42) 0%, rgba(11, 52, 38, 0.25) 45%, rgba(3, 15, 11, 0.92) 100%),
-    radial-gradient(circle at 50% 42%, #134a37 0%, #09281d 54%, #04130e 100%);
+  background: var(--felt-bg);
+  transition: background 0.35s ease;
 }
 
 .felt-table::before {
@@ -51,13 +91,13 @@
   position: absolute;
   inset: 10px;
   border-radius: 26px;
-  border: 1px solid rgba(212, 175, 55, 0.14);
+  border: 1px solid var(--felt-rail-border);
   pointer-events: none;
   box-shadow: inset 0 0 90px rgba(0, 0, 0, 0.55);
 }
 
 .hud-panel {
-  background: rgba(7, 25, 19, 0.78);
+  background: var(--hud-bg);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.11);
@@ -85,23 +125,20 @@
   100% {
     transform: translate3d(0, 0, 0);
   }
-  15% {
-    transform: translate3d(-6px, 3px, 0) rotate(-0.4deg);
+  20% {
+    transform: translate3d(-7px, 3px, 0) rotate(-0.5deg);
   }
-  30% {
-    transform: translate3d(6px, -4px, 0) rotate(0.4deg);
-  }
-  45% {
-    transform: translate3d(-5px, -2px, 0) rotate(-0.3deg);
+  40% {
+    transform: translate3d(7px, -4px, 0) rotate(0.5deg);
   }
   65% {
-    transform: translate3d(4px, 2px, 0) rotate(0.2deg);
+    transform: translate3d(-4px, -2px, 0) rotate(-0.3deg);
   }
   85% {
-    transform: translate3d(-2px, 1px, 0);
+    transform: translate3d(3px, 2px, 0) rotate(0.2deg);
   }
 }
 
 .animate-chop-shake {
-  animation: chop-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+  animation: chop-shake 250ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }
