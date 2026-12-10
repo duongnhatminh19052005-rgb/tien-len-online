@@ -1,0 +1,59 @@
+import React from 'react';
+import { LandingScreen } from './components/lobby/LandingScreen';
+import { RoomLobby } from './components/lobby/RoomLobby';
+import { GameTable } from './components/table/GameTable';
+import { useGameController } from './hooks/useGameController';
+
+export function App(): React.ReactElement {
+  const ctrl = useGameController();
+
+  if (!ctrl.roomState) {
+    return (
+      <LandingScreen
+        profile={ctrl.profile}
+        initialInviteCode={ctrl.initialInviteCode}
+        connectionError={ctrl.connectionError}
+        toastMessage={ctrl.toastMessage}
+        onUpdateProfile={ctrl.updateProfile}
+        onCreateRoom={(p) => ctrl.createRoom(p)}
+        onQuickPlay={(p) => ctrl.quickPlayOffline(p)}
+        onJoinRoom={(code, p) => ctrl.joinRoom(code, p)}
+      />
+    );
+  }
+
+  if (ctrl.roomState.phase === 'LOBBY') {
+    return (
+      <RoomLobby
+        roomState={ctrl.roomState}
+        connectionStatus={ctrl.connectionStatus}
+        connectionError={ctrl.connectionError}
+        toastMessage={ctrl.toastMessage}
+        onLeave={ctrl.leaveRoom}
+        onSetRules={ctrl.setRules}
+        onToggleSeatSlot={ctrl.toggleSeatSlot}
+        onToggleReady={ctrl.toggleReady}
+        onStartRound={ctrl.startRound}
+      />
+    );
+  }
+
+  return (
+    <GameTable
+      roomState={ctrl.roomState}
+      activeEmotes={ctrl.activeEmotes}
+      activeBanner={ctrl.activeBanner}
+      toastMessage={ctrl.toastMessage}
+      soundMuted={ctrl.soundMuted}
+      onToggleMute={ctrl.toggleSoundMuted}
+      onLeave={ctrl.leaveRoom}
+      onPlayCards={ctrl.playCards}
+      onPassTurn={ctrl.passTurn}
+      onSendEmote={ctrl.sendEmote}
+      onNewRound={ctrl.startRound}
+      onReturnToLobby={ctrl.returnToLobby}
+    />
+  );
+}
+
+export default App;
