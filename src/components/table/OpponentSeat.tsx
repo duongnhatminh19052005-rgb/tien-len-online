@@ -11,6 +11,7 @@ interface OpponentSeatProps {
   seat: SanitizedSeat;
   position: 'left' | 'top' | 'right';
   isTurn: boolean;
+  isDealing?: boolean;
   turnSeq: number;
   turnDurationMs: number;
   turnRemainingMs: number;
@@ -21,6 +22,7 @@ export function OpponentSeat({
   seat,
   position,
   isTurn,
+  isDealing = false,
   turnSeq,
   turnDurationMs,
   turnRemainingMs,
@@ -40,6 +42,8 @@ export function OpponentSeat({
   const isLowCards = seat.cardCount > 0 && seat.cardCount <= 3;
   const isFinished = seat.finishRank !== null;
   const isCompactSide = position === 'left' || position === 'right';
+  const showThinking = isTurn && !isDealing && seat.slotType === 'BOT';
+  const showPassBadge = seat.hasPassed && !isFinished && !seat.isConged;
 
   const emoteBubblePos =
     position === 'top'
@@ -48,6 +52,11 @@ export function OpponentSeat({
         ? 'left-full ml-2 top-1/2 -translate-y-1/2'
         : 'right-full mr-2 top-1/2 -translate-y-1/2';
 
+  const passBadgePos =
+    position === 'top'
+      ? 'top-full mt-1.5 left-1/2 -translate-x-1/2'
+      : 'top-full mt-1.5 left-1/2 -translate-x-1/2';
+
   return (
     <div className="relative flex flex-col items-center">
       <div
@@ -55,12 +64,12 @@ export function OpponentSeat({
           isTurn
             ? 'ring-2 ring-amber-400/80 bg-[#0d3326]/90 shadow-[0_0_24px_rgba(245,208,97,0.25)]'
             : seat.hasPassed
-              ? 'opacity-65'
+              ? 'opacity-70'
               : ''
         } ${isCompactSide ? 'flex-col sm:flex-row text-center sm:text-left' : 'flex-row'}`}
       >
         <TurnRing
-          active={isTurn}
+          active={isTurn && !isDealing}
           turnSeq={turnSeq}
           durationMs={turnDurationMs}
           initialRemainingMs={turnRemainingMs}
@@ -95,11 +104,7 @@ export function OpponentSeat({
               <span className="rounded bg-amber-400/25 px-1.5 py-0.2 text-[10px] font-extrabold text-amber-200">
                 {seat.lastAction}
               </span>
-            ) : seat.hasPassed ? (
-              <span className="rounded bg-white/10 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-100/70">
-                Bỏ lượt
-              </span>
-            ) : seat.lastAction ? (
+            ) : !seat.hasPassed && seat.lastAction ? (
               <span className="truncate max-w-[78px] rounded bg-emerald-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-200">
                 {seat.lastAction}
               </span>
@@ -125,6 +130,53 @@ export function OpponentSeat({
           </div>
         )}
       </div>
+
+      {/* Animated Bot Thinking Pill */}
+      <AnimatePresence>
+        {showThinking && (
+          <motion.div
+            key={`think-${seat.seatIndex}-${turnSeq}`}
+            initial={{ opacity: 0, y: -4, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.9 }}
+            transition={{ duration: 0.2 }}
+            className="pointer-events-none absolute top-full mt-1.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-400/40 bg-[#072017]/95 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200 shadow-lg"
+          >
+            <span className="flex items-center gap-0.5" aria-hidden="true">
+              {[0, 1, 2].map((dot) => (
+                <motion.span
+                  key={dot}
+                  animate={{ opacity: [0.3, 1, 0.3], y: [0, -2, 0] }}
+                  transition={{
+                    duration: 0.8,
+                    repeat: Infinity,
+                    delay: dot * 0.16,
+                    ease: 'easeInOut',
+                  }}
+                  className="h-1 w-1 rounded-full bg-amber-300"
+                />
+              ))}
+            </span>
+            <span>Đang suy nghĩ...</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating "Bỏ lượt" Pill Badge */}
+      <AnimatePresence>
+        {showPassBadge && !showThinking && (
+          <motion.div
+            key={`pass-${seat.seatIndex}`}
+            initial={{ opacity: 0, scale: 0.72, y: 6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.8, y: -4 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+            className={`pointer-events-none absolute z-20 whitespace-nowrap rounded-full border border-white/20 bg-black/80 px-2.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-200 shadow-lg backdrop-blur-xs ${passBadgePos}`}
+          >
+            Bỏ lượt
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Floating Emote Bubble */}
       <AnimatePresence>

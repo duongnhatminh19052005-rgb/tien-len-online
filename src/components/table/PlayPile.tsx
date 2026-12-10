@@ -16,6 +16,8 @@ interface PlayPileProps {
   lastPlayedBy: SeatIndex | null;
   mustIncludeCardId: string | null;
   isMyTurn: boolean;
+  mySeat: SeatIndex;
+  isDealing?: boolean;
 }
 
 function seededRotation(seedStr: string, index: number): number {
@@ -23,8 +25,25 @@ function seededRotation(seedStr: string, index: number): number {
   for (let i = 0; i < seedStr.length; i++) {
     hash = (hash * 31 + seedStr.charCodeAt(i)) | 0;
   }
-  const normalized = ((Math.abs(hash + index * 17) % 11) - 5) * 1.1;
-  return normalized;
+  return ((Math.abs(hash + index * 17) % 11) - 5) * 1.1;
+}
+
+function getSeatOriginVector(
+  actorSeat: SeatIndex,
+  mySeat: SeatIndex,
+): { x: number; y: number; rotOffset: number } {
+  const rel = (actorSeat - mySeat + 4) % 4;
+  switch (rel) {
+    case 0: // Bottom (Local Player)
+      return { x: 0, y: 185, rotOffset: 0 };
+    case 1: // Right Opponent
+      return { x: 230, y: 12, rotOffset: 14 };
+    case 2: // Top Opponent
+      return { x: 0, y: -170, rotOffset: -8 };
+    case 3: // Left Opponent
+    default:
+      return { x: -230, y: 12, rotOffset: -14 };
+  }
 }
 
 export function PlayPile({
@@ -34,6 +53,8 @@ export function PlayPile({
   lastPlayedBy,
   mustIncludeCardId,
   isMyTurn,
+  mySeat,
+  isDealing = false,
 }: PlayPileProps): React.ReactElement {
   const prevPlay =
     tablePlayHistory.length >= 2
@@ -55,7 +76,7 @@ export function PlayPile({
         aria-hidden="true"
       />
 
-      {tableCombo === null || !latestPlay ? (
+      {isDealing ? null : tableCombo === null || !latestPlay ? (
         <div className="relative z-10 flex flex-col items-center gap-1.5 text-center">
           <div className="rounded-full border border-amber-300/25 bg-black/30 px-4 py-1.5 text-xs font-semibold text-amber-200/90 sm:text-sm">
             {mustIncludeCardId && isMyTurn
@@ -88,18 +109,16 @@ export function PlayPile({
               </div>
             )}
 
-            {/* Latest Active Play */}
+            {/* Latest Active Play with Directional Trajectory */}
             <AnimatePresence mode="popLayout">
               <motion.div
                 key={latestPlay.id}
-                initial={{ opacity: 0, scale: 1.24, y: 24 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.88 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+                exit={{ opacity: 0, scale: 0.86, transition: { duration: 0.16 } }}
                 className="relative flex items-center justify-center"
               >
                 {latestPlay.combo.cards.map((card, idx) => {
                   const rot = seededRotation(latestPlay.id, idx);
+                  const origin = getSeatOriginVector(latestPlay.seatIndex, mySeat);
                   const overlap =
                     latestPlay.combo.cards.length > 6
                       ? -30
@@ -107,15 +126,33 @@ export function PlayPile({
                         ? -24
                         : -18;
                   return (
-                    <div
-                      key={card.id}
+                    <motion.div
+                      key={`${latestPlay.id}-${card.id}`}
+                      initial={{
+                        opacity: 0,
+                        x: origin.x,
+                        y: origin.y,
+                        scale: 1.12,
+                        rotate: rot + origin.rotOffset,
+                      }}
+                      animate={{
+                        opacity: 1,
+                        x: 0,
+                        y: 0,
+                        scale: 1,
+                        rotate: rot,
+                      }}
+                      transition={{
+                        duration: 0.36,
+                        delay: idx * 0.045,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
                       style={{
                         marginLeft: idx === 0 ? 0 : overlap,
-                        transform: `rotate(${rot}deg)`,
                       }}
                     >
                       <PlayingCard card={card} size="md" />
-                    </div>
+                    </motion.div>
                   );
                 })}
               </motion.div>
@@ -123,7 +160,13 @@ export function PlayPile({
           </div>
 
           {/* Combo Context Pill */}
-          <div className="mt-2.5 flex items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 py-1 text-[11px] font-semibold text-emerald-50 shadow-sm sm:text-xs">
+          <motion.div
+            key={`label-${latestPlay.id}`}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.08 }}
+            className="mt-2.5 flex items-center gap-2 rounded-full border border-white/15 bg-black/45 px-3.5 py-1 text-[11px] font-semibold text-emerald-50 shadow-sm sm:text-xs"
+          >
             <span className="text-amber-300 font-bold">
               {getComboDisplayName(latestPlay.combo)}
             </span>
@@ -133,7 +176,7 @@ export function PlayPile({
                 <span className="text-emerald-100/80">{activeOwner}</span>
               </>
             )}
-          </div>
+          </motion.div>
         </div>
       )}
     </div>

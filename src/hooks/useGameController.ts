@@ -51,6 +51,7 @@ export function useGameController() {
   const turnTimerRef = useRef<number | null>(null);
   const botTimerRef = useRef<number | null>(null);
   const outOfTurnBotTimerRef = useRef<number | null>(null);
+  const playSoundTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const emoteTimersRef = useRef<Partial<Record<SeatIndex, number>>>({});
@@ -74,6 +75,10 @@ export function useGameController() {
     if (outOfTurnBotTimerRef.current !== null) {
       window.clearTimeout(outOfTurnBotTimerRef.current);
       outOfTurnBotTimerRef.current = null;
+    }
+    if (playSoundTimerRef.current !== null) {
+      window.clearTimeout(playSoundTimerRef.current);
+      playSoundTimerRef.current = null;
     }
   }, []);
 
@@ -129,22 +134,29 @@ export function useGameController() {
       }
       prevRoundRef.current = nextState.roundNumber;
 
-      // Play sound on new card play
+      // Play sound synced with card fly-in arrival on the center pile
       const lastEntry =
         nextState.tablePlayHistory[nextState.tablePlayHistory.length - 1] ?? null;
       if (lastEntry && lastEntry.id !== prevPlayIdRef.current) {
         prevPlayIdRef.current = lastEntry.id;
-        if (lastEntry.isChop) {
-          soundEngine.playChopImpact();
-        } else if (
-          lastEntry.combo.type === 'FOUR_OF_A_KIND' ||
-          lastEntry.combo.type === 'THREE_CONSECUTIVE_PAIRS' ||
-          lastEntry.combo.type === 'FOUR_CONSECUTIVE_PAIRS'
-        ) {
-          soundEngine.playSpecialCombo();
-        } else {
-          soundEngine.playCardSlap(lastEntry.combo.length);
+        if (playSoundTimerRef.current !== null) {
+          window.clearTimeout(playSoundTimerRef.current);
         }
+        const entrySnapshot = lastEntry;
+        playSoundTimerRef.current = window.setTimeout(() => {
+          playSoundTimerRef.current = null;
+          if (entrySnapshot.isChop) {
+            soundEngine.playChopImpact();
+          } else if (
+            entrySnapshot.combo.type === 'FOUR_OF_A_KIND' ||
+            entrySnapshot.combo.type === 'THREE_CONSECUTIVE_PAIRS' ||
+            entrySnapshot.combo.type === 'FOUR_CONSECUTIVE_PAIRS'
+          ) {
+            soundEngine.playSpecialCombo();
+          } else {
+            soundEngine.playCardSlap(entrySnapshot.combo.length);
+          }
+        }, 140);
       } else if (!lastEntry) {
         prevPlayIdRef.current = null;
       }
@@ -264,16 +276,24 @@ export function useGameController() {
               if (res.ok) {
                 syncHostAndScheduleRef.current();
               }
-            }, 540);
+            }, 1500);
             break;
           }
         }
       }
     }
 
-    // Current turn bot AI execution
+    // Current turn bot AI execution (1,100ms - 1,800ms natural pacing + 900ms deal buffer on round opening)
     if (seatObj.slotType === 'BOT') {
-      const delay = 720 + Math.floor(Math.random() * 480);
+      const isRoundOpening =
+        engine.tablePlayHistory.length === 0 &&
+        engine.seats.every(
+          (s) => s.slotType === 'OPEN' || s.hand.length === 13,
+        );
+      const delay =
+        1100 +
+        Math.floor(Math.random() * 701) +
+        (isRoundOpening ? 900 : 0);
       botTimerRef.current = window.setTimeout(() => {
         const cur = engineRef.current;
         if (

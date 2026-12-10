@@ -86,17 +86,17 @@ class ProceduralSoundEngine {
     const ctx = this.getContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    for (let i = 0; i < 6; i++) {
-      const t = now + i * 0.045;
+    for (let i = 0; i < 12; i++) {
+      const t = now + i * 0.042;
       const src = ctx.createBufferSource();
-      src.buffer = this.createNoiseBuffer(ctx, 0.035);
+      src.buffer = this.createNoiseBuffer(ctx, 0.032);
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1400 + i * 120, t);
+      filter.frequency.setValueAtTime(1350 + (i % 4) * 140, t);
       filter.Q.value = 1.4;
       const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.08, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+      gain.gain.setValueAtTime(0.065, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
       src.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);

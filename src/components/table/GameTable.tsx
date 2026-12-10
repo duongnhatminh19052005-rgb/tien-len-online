@@ -24,6 +24,7 @@ import type {
 import type { ActiveEmote } from '../../hooks/useGameController';
 import { soundEngine } from '../../utils/sound';
 import { ActionBar } from './ActionBar';
+import { DealingOverlay } from './DealingOverlay';
 import { OpponentSeat } from './OpponentSeat';
 import { PlayerHand } from './PlayerHand';
 import { PlayPile } from './PlayPile';
@@ -69,9 +70,32 @@ export function GameTable({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [shakeKey, setShakeKey] = useState(0);
+  const [dealtRound, setDealtRound] = useState(0);
 
   const prevRoundRef = useRef(roomState.roundNumber);
   const prevBannerShakeRef = useRef<string | null>(null);
+
+  const isDealing =
+    roomState.phase === 'PLAYING' &&
+    roomState.roundNumber > 0 &&
+    dealtRound !== roomState.roundNumber;
+
+  useEffect(() => {
+    if (roomState.phase !== 'PLAYING' || roomState.roundNumber <= 0) return;
+    const targetRound = roomState.roundNumber;
+    const timer = window.setTimeout(() => {
+      setDealtRound(targetRound);
+    }, 820);
+    return () => window.clearTimeout(timer);
+  }, [roomState.phase, roomState.roundNumber]);
+
+  const activeSeats = useMemo(
+    () =>
+      roomState.seats
+        .filter((s) => s.slotType !== 'OPEN')
+        .map((s) => s.seatIndex),
+    [roomState.seats],
+  );
 
   // Sync orderedHand while preserving manual drag order across card plays
   useEffect(() => {
@@ -456,6 +480,13 @@ export function GameTable({
 
       {/* Center Play Arena */}
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-between py-1 sm:py-2 min-h-0">
+        <DealingOverlay
+          active={isDealing}
+          roundNumber={roomState.roundNumber}
+          mySeat={mySeat}
+          activeSeats={activeSeats}
+        />
+
         {/* Top Opponent (Seat +2) */}
         <div className="flex w-full justify-center">
           <OpponentSeat
@@ -465,6 +496,7 @@ export function GameTable({
               roomState.phase === 'PLAYING' &&
               roomState.currentTurnSeat === topSeatIdx
             }
+            isDealing={isDealing}
             turnSeq={roomState.turnSeq}
             turnDurationMs={roomState.turnDurationMs}
             turnRemainingMs={roomState.turnRemainingMs}
@@ -482,6 +514,7 @@ export function GameTable({
                 roomState.phase === 'PLAYING' &&
                 roomState.currentTurnSeat === leftSeatIdx
               }
+              isDealing={isDealing}
               turnSeq={roomState.turnSeq}
               turnDurationMs={roomState.turnDurationMs}
               turnRemainingMs={roomState.turnRemainingMs}
@@ -497,6 +530,8 @@ export function GameTable({
               lastPlayedBy={roomState.lastPlayedBy}
               mustIncludeCardId={roomState.mustIncludeCardId}
               isMyTurn={isMyTurn}
+              mySeat={mySeat}
+              isDealing={isDealing}
             />
           </div>
 
@@ -508,6 +543,7 @@ export function GameTable({
                 roomState.phase === 'PLAYING' &&
                 roomState.currentTurnSeat === rightSeatIdx
               }
+              isDealing={isDealing}
               turnSeq={roomState.turnSeq}
               turnDurationMs={roomState.turnDurationMs}
               turnRemainingMs={roomState.turnRemainingMs}
@@ -521,14 +557,14 @@ export function GameTable({
       <footer className="relative z-20 flex w-full flex-col gap-1.5 sm:gap-2">
         <ActionBar
           mySeat={mySeatInfo}
-          isMyTurn={isMyTurn}
+          isMyTurn={isMyTurn && !isDealing}
           canPass={roomState.tableCombo !== null}
-          canPlaySelected={canPlaySelected}
-          canOutOfTurnChop={canOutOfTurnChop || hasOutOfTurnChop}
+          canPlaySelected={canPlaySelected && !isDealing}
+          canOutOfTurnChop={(canOutOfTurnChop || hasOutOfTurnChop) && !isDealing}
           selectedCombo={selectedCombo}
           selectedCount={selectedCards.length}
           sortMode={sortMode}
-          hasHint={validMoves.length > 0}
+          hasHint={validMoves.length > 0 && !isDealing}
           turnSeq={roomState.turnSeq}
           turnDurationMs={roomState.turnDurationMs}
           turnRemainingMs={roomState.turnRemainingMs}
@@ -542,6 +578,8 @@ export function GameTable({
 
         <PlayerHand
           cards={orderedHand}
+          roundNumber={roomState.roundNumber}
+          isDealing={isDealing}
           selectedIds={selectedIds}
           hintedIds={hintedIds}
           mustIncludeCardId={
