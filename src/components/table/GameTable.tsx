@@ -377,8 +377,12 @@ export function GameTable({
       ) {
         return;
       }
-      if (rulesOpen) {
-        if (e.key === 'Escape') setRulesOpen(false);
+      if (rulesOpen || historyOpen || themeMenuOpen) {
+        if (e.key === 'Escape') {
+          setRulesOpen(false);
+          setHistoryOpen(false);
+          setThemeMenuOpen(false);
+        }
         return;
       }
       if (roomState.phase !== 'PLAYING') return;
@@ -413,10 +417,12 @@ export function GameTable({
     handlePlay,
     handleSort,
     hasOutOfTurnChop,
+    historyOpen,
     isMyTurn,
     roomState.phase,
     roomState.tableCombo,
     rulesOpen,
+    themeMenuOpen,
   ]);
 
   const handleCopyInvite = async () => {

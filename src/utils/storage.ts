@@ -77,13 +77,21 @@ export function savePlayerProfile(profile: PlayerProfile): void {
   }
 }
 
+export function normalizeRoomCodeInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/(?:^|[?&])room=([a-zA-Z0-9]+)/i);
+  const candidate = match ? match[1] : trimmed;
+  return candidate.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+}
+
 export function getUrlRoomCode(): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   const raw = params.get('room');
   if (!raw) return null;
-  const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-  return clean.length >= 4 ? clean : null;
+  const clean = normalizeRoomCodeInput(raw);
+  return clean.length === 4 ? clean : null;
 }
 
 const ACTIVE_GUEST_ROOM_KEY = 'tl_active_guest_room';

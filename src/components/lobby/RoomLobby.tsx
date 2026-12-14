@@ -6,7 +6,9 @@ import {
   Check,
   Copy,
   Crown,
+  Loader2,
   Play,
+  RefreshCw,
   SlidersHorizontal,
   UserPlus,
   Wifi,
@@ -24,6 +26,7 @@ interface RoomLobbyProps {
   connectionError: string | null;
   toastMessage: string | null;
   onLeave: () => void;
+  onRetryOnline: () => void;
   onSetRules: (rules: GameRules) => void;
   onToggleSeatSlot: (seat: SeatIndex) => void;
   onToggleReady: () => void;
@@ -36,6 +39,7 @@ export function RoomLobby({
   connectionError,
   toastMessage,
   onLeave,
+  onRetryOnline,
   onSetRules,
   onToggleSeatSlot,
   onToggleReady,
@@ -73,7 +77,7 @@ export function RoomLobby({
 
   return (
     <div className="felt-table flex min-h-[100dvh] w-full flex-col items-center px-3 py-4 sm:px-6 sm:py-6">
-      <div className="relative z-10 flex w-full max-w-4xl flex-1 flex-col gap-4">
+      <div className="pointer-events-auto relative z-20 flex w-full max-w-4xl flex-1 flex-col gap-4">
         {/* Top Bar */}
         <header className="hud-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
           <div className="flex items-center gap-3">
@@ -96,31 +100,50 @@ export function RoomLobby({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Connection Badge */}
+            {/* Non-blocking Connection Badge */}
             <span
+              id="lobby-connection-badge"
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold border ${
                 connectionStatus === 'online'
                   ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
                   : connectionStatus === 'connecting' || connectionStatus === 'reconnecting'
                     ? 'border-amber-400/35 bg-amber-500/15 text-amber-200'
-                    : 'border-white/15 bg-white/5 text-emerald-100/70'
+                    : 'border-white/15 bg-white/5 text-emerald-100/80'
               }`}
             >
               {connectionStatus === 'online' ? (
                 <Wifi className="h-3.5 w-3.5 text-emerald-300" />
+              ) : connectionStatus === 'connecting' || connectionStatus === 'reconnecting' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
               ) : (
-                <WifiOff className="h-3.5 w-3.5" />
+                <WifiOff className="h-3.5 w-3.5 text-emerald-200/75" />
               )}
               <span>
                 {connectionStatus === 'online'
-                  ? 'P2P Sẵn sàng'
+                  ? 'Sẵn sàng mời bạn (Online)'
                   : connectionStatus === 'connecting'
-                    ? 'Đang mở P2P...'
+                    ? 'Đang mở kết nối online...'
                     : connectionStatus === 'reconnecting'
                       ? 'Đang kết nối lại...'
-                      : 'Chế độ Bot / Offline'}
+                      : 'Chế độ Offline / Chơi với Bot'}
               </span>
             </span>
+
+            {isHost &&
+              (connectionStatus === 'offline' ||
+                connectionStatus === 'error' ||
+                connectionStatus === 'idle') && (
+                <button
+                  type="button"
+                  id="btn-retry-online"
+                  onClick={onRetryOnline}
+                  className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs font-bold text-emerald-100 transition hover:bg-white/20 cursor-pointer"
+                  title="Thử kết nối online lại"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Thử online</span>
+                </button>
+              )}
 
             <button
               type="button"

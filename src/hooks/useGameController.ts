@@ -16,6 +16,7 @@ import {
   getActiveGuestRoom,
   getOrCreatePlayerProfile,
   getUrlRoomCode,
+  normalizeRoomCodeInput,
   savePlayerProfile,
   setActiveGuestRoom,
   setUrlRoomCode,
@@ -72,6 +73,7 @@ export function useGameController() {
   const botTimerRef = useRef<number | null>(null);
   const outOfTurnBotTimerRef = useRef<number | null>(null);
   const playSoundTimerRef = useRef<number | null>(null);
+  const hostStartTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const bannerTimerRef = useRef<number | null>(null);
   const emoteTimersRef = useRef<Partial<Record<SeatIndex, number>>>({});
@@ -100,6 +102,10 @@ export function useGameController() {
     if (playSoundTimerRef.current !== null) {
       window.clearTimeout(playSoundTimerRef.current);
       playSoundTimerRef.current = null;
+    }
+    if (hostStartTimerRef.current !== null) {
+      window.clearTimeout(hostStartTimerRef.current);
+      hostStartTimerRef.current = null;
     }
   }, []);
 
@@ -560,15 +566,19 @@ export function useGameController() {
     (overrideProfile?: PlayerProfile, options?: { offlineOnly?: boolean }) => {
       leaveRoom();
       const activeProfile = overrideProfile ?? profile;
-      savePlayerProfile(activeProfile);
-      setProfile(activeProfile);
+      const cleanProfile: PlayerProfile = {
+        ...activeProfile,
+        nickname: activeProfile.nickname.trim().slice(0, 18) || 'Người chơi',
+      };
+      savePlayerProfile(cleanProfile);
+      setProfile(cleanProfile);
 
       const code = generateRoomCode();
       const engine = new GameEngine(
         code,
-        activeProfile.playerId,
-        activeProfile.nickname,
-        activeProfile.avatar,
+        cleanProfile.playerId,
+        cleanProfile.nickname,
+        cleanProfile.avatar,
       );
 
       engineRef.current = engine;
@@ -582,12 +592,41 @@ export function useGameController() {
         syncHostAndScheduleRef.current();
       } else {
         setUrlRoomCode(code);
+        setConnectionStatus('connecting');
         syncHostAndScheduleRef.current();
-        startHostPeer(code);
+        hostStartTimerRef.current = window.setTimeout(() => {
+          hostStartTimerRef.current = null;
+          if (!engineRef.current || engineRef.current.roomCode !== code || !isHostRef.current) {
+            return;
+          }
+          try {
+            startHostPeerRef.current(code);
+          } catch {
+            setConnectionStatus('offline');
+            setConnectionError(
+              'Không thể mở kết nối online — bạn đang ở chế độ Offline / Chơi với Bot.',
+            );
+          }
+        }, 0);
       }
     },
-    [leaveRoom, profile, startHostPeer],
+    [leaveRoom, profile],
   );
+
+  const retryHostOnline = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng || !isHostRef.current) return;
+    setConnectionError(null);
+    setConnectionStatus('connecting');
+    try {
+      startHostPeerRef.current(eng.roomCode);
+    } catch {
+      setConnectionStatus('offline');
+      setConnectionError(
+        'Không thể mở kết nối online — bạn đang ở chế độ Offline / Chơi với Bot.',
+      );
+    }
+  }, []);
 
   const quickPlayOffline = useCallback(
     (overrideProfile?: PlayerProfile) => {
@@ -598,53 +637,70 @@ export function useGameController() {
 
   const joinRoom = useCallback(
     (rawCode: string, overrideProfile?: PlayerProfile) => {
-      const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const code = normalizeRoomCodeInput(rawCode);
       if (code.length < 4) {
-        showToast('Mã phòng phải gồm 4 ký tự.');
+        showToast('Vui lòng nhập đủ 4 ký tự mã phòng (VD: ABCD).');
         return;
       }
 
       leaveRoom();
       const activeProfile = overrideProfile ?? profile;
-      savePlayerProfile(activeProfile);
-      setProfile(activeProfile);
+      const cleanProfile: PlayerProfile = {
+        ...activeProfile,
+        nickname: activeProfile.nickname.trim().slice(0, 18) || 'Người chơi',
+      };
+      savePlayerProfile(cleanProfile);
+      setProfile(cleanProfile);
       isHostRef.current = false;
       setActiveGuestRoom(code);
       setUrlRoomCode(code);
       setConnectionError(null);
+      setConnectionStatus('connecting');
 
-      const peer = new PeerManager();
-      peerRef.current = peer;
-      peer.joinRoom(
-        code,
-        activeProfile.playerId,
-        activeProfile.nickname,
-        activeProfile.avatar,
-        {
-          onStatusChange: (status, err) => {
-            setConnectionStatus(status);
-            setConnectionError(err ?? null);
+      try {
+        const peer = new PeerManager();
+        peerRef.current = peer;
+        peer.joinRoom(
+          code,
+          cleanProfile.playerId,
+          cleanProfile.nickname,
+          cleanProfile.avatar,
+          {
+            onStatusChange: (status, err) => {
+              setConnectionStatus(status);
+              setConnectionError(err ?? null);
+              if (status === 'error') {
+                setActiveGuestRoom(null);
+                if (err) showToast(err);
+              }
+            },
+            onHostMessage: (msg) => {
+              if (msg.type === 'JOIN_ACCEPTED' || msg.type === 'STATE_SYNC') {
+                applyStateWithEffects(msg.state);
+              } else if (msg.type === 'JOIN_REJECTED') {
+                showToast(msg.reason);
+                setConnectionError(msg.reason);
+                setActiveGuestRoom(null);
+              } else if (msg.type === 'EMOTE_EVENT') {
+                triggerEmote(msg.seatIndex, msg.emote, msg.id);
+              } else if (msg.type === 'TAUNT_EVENT') {
+                triggerTaunt(msg.seatIndex, msg.text, msg.id);
+              } else if (msg.type === 'BANNER_EVENT') {
+                triggerBanner(msg.banner);
+              } else if (msg.type === 'HOST_CLOSING') {
+                showToast(msg.reason);
+                setActiveGuestRoom(null);
+              }
+            },
           },
-          onHostMessage: (msg) => {
-            if (msg.type === 'JOIN_ACCEPTED' || msg.type === 'STATE_SYNC') {
-              applyStateWithEffects(msg.state);
-            } else if (msg.type === 'JOIN_REJECTED') {
-              showToast(msg.reason);
-              setConnectionError(msg.reason);
-              setActiveGuestRoom(null);
-            } else if (msg.type === 'EMOTE_EVENT') {
-              triggerEmote(msg.seatIndex, msg.emote, msg.id);
-            } else if (msg.type === 'TAUNT_EVENT') {
-              triggerTaunt(msg.seatIndex, msg.text, msg.id);
-            } else if (msg.type === 'BANNER_EVENT') {
-              triggerBanner(msg.banner);
-            } else if (msg.type === 'HOST_CLOSING') {
-              showToast(msg.reason);
-              setActiveGuestRoom(null);
-            }
-          },
-        },
-      );
+        );
+      } catch {
+        setConnectionStatus('error');
+        const msg = `Không thể kết nối tới phòng "${code}". Vui lòng thử lại.`;
+        setConnectionError(msg);
+        showToast(msg);
+        setActiveGuestRoom(null);
+      }
     },
     [applyStateWithEffects, leaveRoom, profile, showToast, triggerBanner, triggerEmote, triggerTaunt],
   );
@@ -835,6 +891,7 @@ export function useGameController() {
     quickPlayOffline,
     joinRoom,
     leaveRoom,
+    retryHostOnline,
     setRules,
     toggleSeatSlot,
     startRound,
