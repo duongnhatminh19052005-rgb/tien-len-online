@@ -83,7 +83,9 @@ export function ScoreboardModal({
                               ? 'bg-amber-400 text-amber-950'
                               : r.placement === 2
                                 ? 'bg-slate-200 text-slate-900'
-                                : 'bg-white/10 text-emerald-100'
+                                : r.placement === 3
+                                  ? 'bg-amber-700/75 text-amber-100'
+                                  : 'bg-white/10 text-emerald-100'
                           }`}
                         >
                           {r.placementLabel}

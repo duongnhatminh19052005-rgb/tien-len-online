@@ -395,4 +395,52 @@ describe('GameEngine rules, sanitization, and Cóng', () => {
     expect(last.isChop).toBe(true);
     expect(last.victimSeat).toBe(1);
   });
+
+  it('continues 4-player play until 3 players finish and outputs Nhất - Nhì - Ba - Tư', () => {
+    const engine = new GameEngine('RANK', 'host-1', 'Host', 'dragon');
+    engine.setRules(TLMN);
+    engine.roundNumber = 1;
+    engine.phase = 'PLAYING';
+    engine.currentTurnSeat = 0;
+
+    engine.seats[0].hand = [c(3, 0)];
+    engine.seats[1].hand = [c(4, 0), c(8, 0)];
+    engine.seats[2].hand = [c(5, 0), c(9, 0)];
+    engine.seats[3].hand = [c(6, 0), c(10, 0), c(11, 0)];
+
+    // Seat 0 finishes 1st (Nhất) -> round continues!
+    const p1 = engine.playCards(0, ['3-0'], 1000);
+    expect(p1.ok).toBe(true);
+    expect(p1.roundEnded).toBe(false);
+    expect(engine.phase).toBe('PLAYING');
+    expect(engine.seats[0].finishRank).toBe(1);
+    expect(engine.seats[0].lastAction).toBe('Về Nhất!');
+
+    // Trick continues: Seat 1 -> 4♠, Seat 2 -> 5♠, Seat 3 -> 6♠
+    expect(engine.playCards(1, ['4-0'], 1100).ok).toBe(true);
+    expect(engine.playCards(2, ['5-0'], 1200).ok).toBe(true);
+    expect(engine.playCards(3, ['6-0'], 1300).ok).toBe(true);
+
+    // Seat 1 finishes 2nd (Nhì) -> round still continues!
+    const p2 = engine.playCards(1, ['8-0'], 1400);
+    expect(p2.ok).toBe(true);
+    expect(p2.roundEnded).toBe(false);
+    expect(engine.phase).toBe('PLAYING');
+    expect(engine.seats[1].finishRank).toBe(2);
+    expect(engine.seats[1].lastAction).toBe('Về Nhì');
+
+    // Seat 2 finishes 3rd (Ba) -> Seat 3 automatically becomes 4th (Tư) and round ends!
+    const p3 = engine.playCards(2, ['9-0'], 1500);
+    expect(p3.ok).toBe(true);
+    expect(p3.roundEnded).toBe(true);
+    expect(engine.phase).toBe('ROUND_END');
+    expect(engine.seats[2].finishRank).toBe(3);
+    expect(engine.seats[3].finishRank).toBe(4);
+    expect(engine.roundResults?.map((r) => r.placementLabel)).toEqual([
+      'Nhất',
+      'Nhì',
+      'Ba',
+      'Tư',
+    ]);
+  });
 });

@@ -12,6 +12,11 @@ dist
 dist-ssr
 *.local
 
+# Worker & local secrets
+worker/node_modules
+worker/.wrangler
+.env
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

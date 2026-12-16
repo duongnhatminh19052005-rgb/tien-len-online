@@ -67,7 +67,7 @@ const DEFAULT_BOTS: Array<{ nickname: string; avatar: string }> = [
   { nickname: 'Bot Hùng', avatar: 'carp' },
 ];
 
-const PLACEMENT_LABELS = ['Nhất', 'Nhì', 'Ba', 'Bét'];
+const PLACEMENT_LABELS = ['Nhất', 'Nhì', 'Ba', 'Tư'];
 
 export const TURN_DURATION_MS = 20_000;
 
@@ -667,7 +667,7 @@ export class GameEngine {
       seat.lastAction =
         seat.finishRank === 1
           ? 'Về Nhất!'
-          : PLACEMENT_LABELS[seat.finishRank - 1] ?? `Hạng ${seat.finishRank}`;
+          : `Về ${PLACEMENT_LABELS[seat.finishRank - 1] ?? `Hạng ${seat.finishRank}`}`;
 
       if (seat.finishRank === 1) {
         this.lastWinnerSeat = seatIndex;
@@ -884,13 +884,8 @@ export class GameEngine {
         const delta = roundDeltas[seat.seatIndex];
         seat.score += delta;
 
-        let placementLabel =
+        const placementLabel =
           PLACEMENT_LABELS[placement - 1] ?? `Hạng ${placement}`;
-        if (n === 2) {
-          placementLabel = placement === 1 ? 'Nhất' : 'Bét';
-        } else if (n === 3 && placement === 3) {
-          placementLabel = 'Bét';
-        }
 
         return {
           seatIndex: seat.seatIndex,

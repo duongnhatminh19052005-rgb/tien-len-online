@@ -34,10 +34,7 @@ export function getOrCreatePlayerProfile(): PlayerProfile {
   let avatar = '';
 
   try {
-    playerId =
-      window.sessionStorage.getItem(PLAYER_ID_KEY) ||
-      window.localStorage.getItem(PLAYER_ID_KEY) ||
-      '';
+    playerId = window.sessionStorage.getItem(PLAYER_ID_KEY) || '';
     nickname =
       window.sessionStorage.getItem(NICKNAME_KEY) ||
       window.localStorage.getItem(NICKNAME_KEY) ||
@@ -69,7 +66,6 @@ export function savePlayerProfile(profile: PlayerProfile): void {
     window.sessionStorage.setItem(PLAYER_ID_KEY, profile.playerId);
     window.sessionStorage.setItem(NICKNAME_KEY, profile.nickname);
     window.sessionStorage.setItem(AVATAR_KEY, profile.avatar);
-    window.localStorage.setItem(PLAYER_ID_KEY, profile.playerId);
     window.localStorage.setItem(NICKNAME_KEY, profile.nickname);
     window.localStorage.setItem(AVATAR_KEY, profile.avatar);
   } catch {
@@ -95,28 +91,66 @@ export function getUrlRoomCode(): string | null {
 }
 
 const ACTIVE_GUEST_ROOM_KEY = 'tl_active_guest_room';
+const ACTIVE_ROOM_SESSION_KEY = 'tl_active_room_session';
 
-export function getActiveGuestRoom(): string | null {
+export interface ActiveRoomSession {
+  roomCode: string;
+  role: 'host' | 'guest';
+}
+
+export function getActiveRoomSession(): ActiveRoomSession | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.sessionStorage.getItem(ACTIVE_GUEST_ROOM_KEY);
-    return raw && raw.length >= 4 ? raw : null;
+    const raw = window.sessionStorage.getItem(ACTIVE_ROOM_SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ActiveRoomSession>;
+      if (
+        typeof parsed.roomCode === 'string' &&
+        parsed.roomCode.length === 4 &&
+        (parsed.role === 'host' || parsed.role === 'guest')
+      ) {
+        return { roomCode: parsed.roomCode, role: parsed.role };
+      }
+    }
+    const legacyGuest = window.sessionStorage.getItem(ACTIVE_GUEST_ROOM_KEY);
+    if (legacyGuest && legacyGuest.length === 4) {
+      return { roomCode: legacyGuest, role: 'guest' };
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-export function setActiveGuestRoom(code: string | null): void {
+export function setActiveRoomSession(session: ActiveRoomSession | null): void {
   if (typeof window === 'undefined') return;
   try {
-    if (code) {
-      window.sessionStorage.setItem(ACTIVE_GUEST_ROOM_KEY, code);
+    if (session) {
+      window.sessionStorage.setItem(
+        ACTIVE_ROOM_SESSION_KEY,
+        JSON.stringify(session),
+      );
+      if (session.role === 'guest') {
+        window.sessionStorage.setItem(ACTIVE_GUEST_ROOM_KEY, session.roomCode);
+      } else {
+        window.sessionStorage.removeItem(ACTIVE_GUEST_ROOM_KEY);
+      }
     } else {
+      window.sessionStorage.removeItem(ACTIVE_ROOM_SESSION_KEY);
       window.sessionStorage.removeItem(ACTIVE_GUEST_ROOM_KEY);
     }
   } catch {
     // ignore storage restriction
   }
+}
+
+export function getActiveGuestRoom(): string | null {
+  const session = getActiveRoomSession();
+  return session?.role === 'guest' ? session.roomCode : null;
+}
+
+export function setActiveGuestRoom(code: string | null): void {
+  setActiveRoomSession(code ? { roomCode: code, role: 'guest' } : null);
 }
 
 export function setUrlRoomCode(code: string | null): void {
