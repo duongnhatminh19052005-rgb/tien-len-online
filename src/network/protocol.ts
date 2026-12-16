@@ -28,6 +28,7 @@ export type ClientIntent =
   | { type: 'START_ROUND' }
   | { type: 'RETURN_TO_LOBBY' }
   | { type: 'PLAY_CARDS'; cardIds: string[] }
+  | { type: 'SELECT_CARDS'; cardIds?: string[] }
   | { type: 'PASS_TURN' }
   | { type: 'SEND_EMOTE'; emote: EmoteId }
   | { type: 'SEND_TAUNT'; text: string }

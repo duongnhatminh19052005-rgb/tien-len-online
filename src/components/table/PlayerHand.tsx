@@ -13,8 +13,6 @@ interface PlayerHandProps {
   mustIncludeCardId: string | null;
   onToggleCard: (cardId: string) => void;
   onReorder: (fromIndex: number, toIndex: number) => void;
-  onSwipePlay: (cardId: string) => void;
-  onDoubleClickCard: (cardId: string) => void;
 }
 
 interface DragState {
@@ -23,8 +21,7 @@ interface DragState {
   startX: number;
   startY: number;
   dx: number;
-  dy: number;
-  mode: 'pending' | 'reorder' | 'swipe';
+  mode: 'pending' | 'reorder';
 }
 
 export function PlayerHand({
@@ -36,8 +33,6 @@ export function PlayerHand({
   mustIncludeCardId,
   onToggleCard,
   onReorder,
-  onSwipePlay,
-  onDoubleClickCard,
 }: PlayerHandProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(
@@ -45,7 +40,6 @@ export function PlayerHand({
   );
   const [drag, setDrag] = useState<DragState | null>(null);
   const [revealedRound, setRevealedRound] = useState(0);
-  const suppressClickRef = useRef(false);
 
   const isInitialDealReveal = revealedRound !== roundNumber;
 
@@ -98,7 +92,6 @@ export function PlayerHand({
       startX: e.clientX,
       startY: e.clientY,
       dx: 0,
-      dy: 0,
       mode: 'pending',
     });
   };
@@ -107,16 +100,14 @@ export function PlayerHand({
     if (!drag) return;
     const rawDx = e.clientX - drag.startX;
     const rawDy = e.clientY - drag.startY;
-    const dist = Math.hypot(rawDx, rawDy);
 
     let nextMode = drag.mode;
-    if (nextMode === 'pending' && dist > 10) {
-      if (rawDy < -18 && Math.abs(rawDy) > Math.abs(rawDx) * 1.15) {
-        nextMode = 'swipe';
-      } else {
-        nextMode = 'reorder';
-      }
-      suppressClickRef.current = true;
+    if (
+      nextMode === 'pending' &&
+      Math.abs(rawDx) > 14 &&
+      Math.abs(rawDx) > Math.abs(rawDy) * 1.25
+    ) {
+      nextMode = 'reorder';
     }
 
     if (nextMode === 'reorder' && step > 0) {
@@ -129,7 +120,6 @@ export function PlayerHand({
           startX: e.clientX,
           startY: e.clientY,
           dx: 0,
-          dy: 0,
           mode: 'reorder',
         });
         return;
@@ -142,7 +132,6 @@ export function PlayerHand({
           startX: e.clientX,
           startY: e.clientY,
           dx: 0,
-          dy: 0,
           mode: 'reorder',
         });
         return;
@@ -152,7 +141,6 @@ export function PlayerHand({
     setDrag({
       ...drag,
       dx: rawDx,
-      dy: rawDy,
       mode: nextMode,
     });
   };
@@ -162,22 +150,14 @@ export function PlayerHand({
     const finished = drag;
     setDrag(null);
 
-    if (finished.mode === 'swipe' && finished.dy < -46) {
-      onSwipePlay(finished.cardId);
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 60);
-      return;
-    }
-
     if (finished.mode === 'pending') {
       soundEngine.playCardSelect();
       onToggleCard(finished.cardId);
     }
+  };
 
-    window.setTimeout(() => {
-      suppressClickRef.current = false;
-    }, 60);
+  const handlePointerCancel = () => {
+    setDrag(null);
   };
 
   return (
@@ -204,21 +184,17 @@ export function PlayerHand({
 
               const offsetFromCenter = idx - centerIdx;
               const rot =
-                isDraggingThis && drag.mode !== 'pending'
+                isDraggingThis && drag.mode === 'reorder'
                   ? 0
                   : offsetFromCenter * (containerWidth < 540 ? 0.65 : 1.05);
               const archY =
-                isDraggingThis && drag.mode !== 'pending'
+                isDraggingThis && drag.mode === 'reorder'
                   ? 0
                   : Math.abs(offsetFromCenter) * (containerWidth < 540 ? 0.6 : 1.1);
 
               const liftY = isSelected ? -18 : isHinted ? -11 : 0;
               const dragX =
                 isDraggingThis && drag.mode === 'reorder' ? drag.dx : 0;
-              const dragY =
-                isDraggingThis && drag.mode === 'swipe'
-                  ? Math.max(-96, Math.min(10, drag.dy))
-                  : 0;
 
               return (
                 <motion.div
@@ -242,17 +218,15 @@ export function PlayerHand({
                   className="absolute bottom-0"
                 >
                   <div
+                    data-card-id={card.id}
+                    data-selected={isSelected ? 'true' : 'false'}
                     onPointerDown={(e) => handlePointerDown(e, card, idx)}
                     onPointerMove={handlePointerMove}
                     onPointerUp={handlePointerUp}
-                    onPointerCancel={handlePointerUp}
-                    onDoubleClick={() => {
-                      if (suppressClickRef.current) return;
-                      onDoubleClickCard(card.id);
-                    }}
+                    onPointerCancel={handlePointerCancel}
                     style={{
-                      transform: `translate3d(${dragX}px, ${liftY + archY + dragY}px, 0) rotate(${rot}deg) ${
-                        isDraggingThis && drag.mode !== 'pending' ? 'scale(1.06)' : ''
+                      transform: `translate3d(${dragX}px, ${liftY + archY}px, 0) rotate(${rot}deg) ${
+                        isDraggingThis && drag.mode === 'reorder' ? 'scale(1.06)' : ''
                       }`,
                       touchAction: 'none',
                     }}

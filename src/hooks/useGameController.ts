@@ -307,10 +307,7 @@ export function useGameController() {
 
     const activeTurnSeat = engine.currentTurnSeat;
     const seatObj = engine.seats[activeTurnSeat];
-    const isDisconnectedHuman =
-      seatObj.slotType === 'HUMAN' && !seatObj.isOnline;
 
-    const timeoutDuration = isDisconnectedHuman ? 6000 : TURN_DURATION_MS;
     turnTimerRef.current = window.setTimeout(() => {
       const currentEngine = engineRef.current;
       if (
@@ -322,7 +319,7 @@ export function useGameController() {
       }
       currentEngine.handleTurnTimeout(Date.now());
       syncLocalAndScheduleRef.current();
-    }, timeoutDuration);
+    }, TURN_DURATION_MS);
 
     // Out-of-turn bot check (TLMN 4 Đôi thông chop)
     if (engine.rules.region === 'TLMN' && engine.tableCombo !== null) {
@@ -354,7 +351,8 @@ export function useGameController() {
               if (
                 !cur ||
                 authorityRef.current !== 'local' ||
-                cur.phase !== 'PLAYING'
+                cur.phase !== 'PLAYING' ||
+                cur.seats[targetSeat].slotType !== 'BOT'
               ) {
                 return;
               }
@@ -386,7 +384,8 @@ export function useGameController() {
           !cur ||
           authorityRef.current !== 'local' ||
           cur.phase !== 'PLAYING' ||
-          cur.currentTurnSeat !== activeTurnSeat
+          cur.currentTurnSeat !== activeTurnSeat ||
+          cur.seats[activeTurnSeat].slotType !== 'BOT'
         ) {
           return;
         }

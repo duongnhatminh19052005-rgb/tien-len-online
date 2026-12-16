@@ -92,9 +92,20 @@ export function GameTable({
   const [shaking, setShaking] = useState(false);
   const [impactBurstKey, setImpactBurstKey] = useState(0);
   const [dealtRound, setDealtRound] = useState(0);
+  const [isPlayLocked, setIsPlayLocked] = useState(false);
 
   const prevRoundRef = useRef(roomState.roundNumber);
   const prevBannerShakeRef = useRef<string | null>(null);
+  const playLockUntilRef = useRef(0);
+  const playLockTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (playLockTimerRef.current !== null) {
+        window.clearTimeout(playLockTimerRef.current);
+      }
+    };
+  }, []);
 
   const isDealing =
     roomState.phase === 'PLAYING' &&
@@ -273,8 +284,6 @@ export function GameTable({
     selectedCombo,
   ]);
 
-  const hasOutOfTurnChop = !isMyTurn && validMoves.length > 0;
-
   const hintedIds = useMemo(() => {
     if (hintIndex < 0 || hintIndex >= validMoves.length) {
       return new Set<string>();
@@ -328,20 +337,37 @@ export function GameTable({
   }, [hintIndex, validMoves]);
 
   const handlePlay = useCallback(() => {
-    let idsToPlay: string[] = [];
-    if (hasOutOfTurnChop && !canOutOfTurnChop && validMoves.length > 0) {
-      idsToPlay = validMoves[0].cards.map((c) => c.id);
-    } else if (selectedIds.size > 0) {
-      idsToPlay = [...selectedIds];
-    } else {
+    const now = Date.now();
+    if (isDealing || isPlayLocked || now < playLockUntilRef.current) {
       return;
     }
-    const ok = onPlayCards(idsToPlay);
+    if (selectedIds.size === 0 || (!canPlaySelected && !canOutOfTurnChop)) {
+      return;
+    }
+
+    playLockUntilRef.current = now + 400;
+    setIsPlayLocked(true);
+    if (playLockTimerRef.current !== null) {
+      window.clearTimeout(playLockTimerRef.current);
+    }
+    playLockTimerRef.current = window.setTimeout(() => {
+      playLockTimerRef.current = null;
+      setIsPlayLocked(false);
+    }, 400);
+
+    const ok = onPlayCards([...selectedIds]);
     if (ok) {
       setSelectedIds(new Set());
       setHintIndex(-1);
     }
-  }, [canOutOfTurnChop, hasOutOfTurnChop, onPlayCards, selectedIds, validMoves]);
+  }, [
+    canOutOfTurnChop,
+    canPlaySelected,
+    isDealing,
+    isPlayLocked,
+    onPlayCards,
+    selectedIds,
+  ]);
 
   const handlePass = useCallback(() => {
     if (!isMyTurn || roomState.tableCombo === null) return;
@@ -351,21 +377,6 @@ export function GameTable({
       setHintIndex(-1);
     }
   }, [isMyTurn, onPassTurn, roomState.tableCombo]);
-
-  const handleInstantCardPlay = useCallback(
-    (cardId: string) => {
-      const idsToPlay =
-        selectedIds.has(cardId) && selectedIds.size > 1
-          ? [...selectedIds]
-          : [cardId];
-      const ok = onPlayCards(idsToPlay);
-      if (ok) {
-        setSelectedIds(new Set());
-        setHintIndex(-1);
-      }
-    },
-    [onPlayCards, selectedIds],
-  );
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -389,7 +400,7 @@ export function GameTable({
 
       if (e.code === 'Space') {
         e.preventDefault();
-        if (canPlaySelected || canOutOfTurnChop || hasOutOfTurnChop) {
+        if (canPlaySelected || canOutOfTurnChop) {
           handlePlay();
         }
       } else if (e.key === 'Escape') {
@@ -416,7 +427,6 @@ export function GameTable({
     handlePass,
     handlePlay,
     handleSort,
-    hasOutOfTurnChop,
     historyOpen,
     isMyTurn,
     roomState.phase,
@@ -710,8 +720,8 @@ export function GameTable({
           mySeat={mySeatInfo}
           isMyTurn={isMyTurn && !isDealing}
           canPass={roomState.tableCombo !== null}
-          canPlaySelected={canPlaySelected && !isDealing}
-          canOutOfTurnChop={(canOutOfTurnChop || hasOutOfTurnChop) && !isDealing}
+          canPlaySelected={canPlaySelected && !isDealing && !isPlayLocked}
+          canOutOfTurnChop={canOutOfTurnChop && !isDealing && !isPlayLocked}
           selectedCombo={selectedCombo}
           selectedCount={selectedCards.length}
           sortMode={sortMode}
@@ -740,8 +750,6 @@ export function GameTable({
           }
           onToggleCard={handleToggleCard}
           onReorder={handleReorder}
-          onSwipePlay={handleInstantCardPlay}
-          onDoubleClickCard={handleInstantCardPlay}
         />
       </footer>
 

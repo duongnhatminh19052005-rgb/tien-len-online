@@ -1,5 +1,5 @@
 import { chooseBotMove } from '../../src/ai/botEngine';
-import { GameEngine, TURN_DURATION_MS } from '../../src/engine/gameEngine';
+import { GameEngine } from '../../src/engine/gameEngine';
 import type { SeatIndex } from '../../src/engine/types';
 import type { ClientIntent, ServerMessage } from '../../src/network/protocol';
 
@@ -18,7 +18,6 @@ function getCorsHeaders(request: Request): Record<string, string> {
 }
 
 const IDLE_CLEANUP_MS = 5 * 60_000;
-const DISCONNECTED_TURN_MS = 6_000;
 
 interface SocketSession {
   playerId: string;
@@ -30,6 +29,8 @@ export class GameRoom implements DurableObject {
   private roomCode = '';
   private sockets = new Map<WebSocket, SocketSession>();
   private seatSockets = new Map<SeatIndex, WebSocket>();
+  private afkSeats = new Set<SeatIndex>();
+  private scheduledTurnSeq: number | null = null;
 
   private turnTimer: ReturnType<typeof setTimeout> | null = null;
   private botTimer: ReturnType<typeof setTimeout> | null = null;
@@ -87,6 +88,7 @@ export class GameRoom implements DurableObject {
   }
 
   private clearPlayTimers(): void {
+    this.scheduledTurnSeq = null;
     if (this.turnTimer !== null) {
       clearTimeout(this.turnTimer);
       this.turnTimer = null;
@@ -99,6 +101,18 @@ export class GameRoom implements DurableObject {
       clearTimeout(this.outOfTurnBotTimer);
       this.outOfTurnBotTimer = null;
     }
+  }
+
+  private markHumanActive(seatIndex: SeatIndex): boolean {
+    this.afkSeats.delete(seatIndex);
+    const eng = this.engine;
+    if (!eng) return false;
+    const seat = eng.seats[seatIndex];
+    if (seat.slotType === 'HUMAN' && !seat.isOnline) {
+      eng.setPlayerOnline(seatIndex, true);
+      return true;
+    }
+    return false;
   }
 
   private clearIdleCleanupTimer(): void {
@@ -115,6 +129,7 @@ export class GameRoom implements DurableObject {
       this.idleCleanupTimer = null;
       if (this.sockets.size === 0) {
         this.clearPlayTimers();
+        this.afkSeats.clear();
         this.engine = null;
       }
     }, IDLE_CLEANUP_MS);
@@ -122,6 +137,7 @@ export class GameRoom implements DurableObject {
 
   private bindSession(ws: WebSocket, playerId: string, seatIndex: SeatIndex): void {
     this.clearIdleCleanupTimer();
+    this.afkSeats.delete(seatIndex);
     const prev = this.seatSockets.get(seatIndex);
     if (prev && prev !== ws) {
       this.sockets.delete(prev);
@@ -160,21 +176,24 @@ export class GameRoom implements DurableObject {
   }
 
   private scheduleTimers(): void {
-    this.clearPlayTimers();
     const eng = this.engine;
     if (!eng || eng.phase !== 'PLAYING' || eng.currentTurnSeat === null) {
+      this.clearPlayTimers();
       return;
     }
+
+    if (this.scheduledTurnSeq === eng.turnSeq && this.turnTimer !== null) {
+      return;
+    }
+
+    this.clearPlayTimers();
+    this.scheduledTurnSeq = eng.turnSeq;
 
     const activeTurnSeat = eng.currentTurnSeat;
     const expectedTurnSeq = eng.turnSeq;
     const seatObj = eng.seats[activeTurnSeat];
-    const isDisconnectedHuman =
-      seatObj.slotType === 'HUMAN' && !seatObj.isOnline;
-
-    const timeoutDuration = isDisconnectedHuman
-      ? DISCONNECTED_TURN_MS
-      : TURN_DURATION_MS;
+    const elapsed = Math.max(0, Date.now() - eng.turnStartTimeMs);
+    const remainingMs = Math.max(1_000, eng.turnDurationMs - elapsed);
 
     this.turnTimer = setTimeout(() => {
       const cur = this.engine;
@@ -185,11 +204,20 @@ export class GameRoom implements DurableObject {
       ) {
         return;
       }
+      const actualElapsed = Date.now() - cur.turnStartTimeMs;
+      if (actualElapsed < cur.turnDurationMs - 250) {
+        this.scheduledTurnSeq = null;
+        this.scheduleTimers();
+        return;
+      }
+      if (cur.seats[activeTurnSeat].slotType === 'HUMAN') {
+        this.afkSeats.add(activeTurnSeat);
+      }
       cur.handleTurnTimeout(Date.now());
       this.syncAndSchedule();
-    }, timeoutDuration);
+    }, remainingMs);
 
-    // Out-of-turn bot chop check (TLMN 4 Đôi thông chop)
+    // Out-of-turn bot chop check (TLMN 4 Đôi thông chop) — strictly BOT seats only
     if (eng.rules.region === 'TLMN' && eng.tableCombo !== null) {
       for (const s of eng.seats) {
         if (
@@ -220,7 +248,8 @@ export class GameRoom implements DurableObject {
                 !cur ||
                 cur.phase !== 'PLAYING' ||
                 cur.turnSeq !== expectedTurnSeq ||
-                cur.tableCombo === null
+                cur.tableCombo === null ||
+                cur.seats[targetSeat].slotType !== 'BOT'
               ) {
                 return;
               }
@@ -239,7 +268,7 @@ export class GameRoom implements DurableObject {
       }
     }
 
-    // Active turn bot AI execution (1,100ms - 1,800ms + 900ms deal buffer on round opening)
+    // Active turn bot AI execution — strictly BOT seats only
     if (seatObj.slotType === 'BOT') {
       const isRoundOpening =
         eng.tablePlayHistory.length === 0 &&
@@ -253,7 +282,8 @@ export class GameRoom implements DurableObject {
           !cur ||
           cur.phase !== 'PLAYING' ||
           cur.currentTurnSeat !== activeTurnSeat ||
-          cur.turnSeq !== expectedTurnSeq
+          cur.turnSeq !== expectedTurnSeq ||
+          cur.seats[activeTurnSeat].slotType !== 'BOT'
         ) {
           return;
         }
@@ -315,6 +345,10 @@ export class GameRoom implements DurableObject {
     if (!intent || typeof intent.type !== 'string') return;
 
     if (intent.type === 'PING') {
+      const sess = this.sockets.get(ws);
+      if (sess && this.markHumanActive(sess.seatIndex)) {
+        this.broadcastState(Date.now());
+      }
       this.safeSend(ws, { type: 'PONG', ts: intent.ts });
       return;
     }
@@ -333,6 +367,7 @@ export class GameRoom implements DurableObject {
         if (intent.initialRules) {
           this.engine.setRules(intent.initialRules);
         }
+        this.afkSeats.clear();
         this.bindSession(ws, intent.playerId, 0);
         this.safeSend(ws, {
           type: 'JOIN_ACCEPTED',
@@ -422,6 +457,7 @@ export class GameRoom implements DurableObject {
 
     if (intent.type === 'LEAVE_ROOM') {
       this.sockets.delete(ws);
+      this.afkSeats.delete(session.seatIndex);
       if (this.seatSockets.get(session.seatIndex) === ws) {
         this.seatSockets.delete(session.seatIndex);
       }
@@ -435,6 +471,7 @@ export class GameRoom implements DurableObject {
         const remaining = [...this.sockets.keys()];
         this.sockets.clear();
         this.seatSockets.clear();
+        this.afkSeats.clear();
         this.clearPlayTimers();
         this.clearIdleCleanupTimer();
         this.engine = null;
@@ -454,11 +491,21 @@ export class GameRoom implements DurableObject {
 
       if (eng.phase !== 'PLAYING') {
         eng.kickHumanSeat(session.seatIndex);
+        this.syncAndSchedule();
       } else {
         eng.setPlayerOnline(session.seatIndex, false);
+        this.broadcastState(Date.now());
       }
-      this.syncAndSchedule();
       this.scheduleIdleCleanupIfEmpty();
+      return;
+    }
+
+    const reactivated = this.markHumanActive(session.seatIndex);
+
+    if (intent.type === 'SELECT_CARDS') {
+      if (reactivated) {
+        this.broadcastState(Date.now());
+      }
       return;
     }
 
@@ -510,6 +557,8 @@ export class GameRoom implements DurableObject {
         });
         return;
       }
+      this.afkSeats.clear();
+      this.scheduledTurnSeq = null;
       const res = eng.startRound(Date.now());
       if (!res.ok) {
         this.safeSend(ws, {
@@ -530,6 +579,8 @@ export class GameRoom implements DurableObject {
         });
         return;
       }
+      this.afkSeats.clear();
+      this.scheduledTurnSeq = null;
       eng.returnToLobby();
       this.syncAndSchedule();
       return;
@@ -552,6 +603,9 @@ export class GameRoom implements DurableObject {
           type: 'STATE_SYNC',
           state: eng.getSanitizedStateForPlayer(session.seatIndex, now),
         });
+        if (reactivated) {
+          this.broadcastState(now, ws);
+        }
         return;
       }
       this.syncAndSchedule();
@@ -569,6 +623,9 @@ export class GameRoom implements DurableObject {
           type: 'STATE_SYNC',
           state: eng.getSanitizedStateForPlayer(session.seatIndex, now),
         });
+        if (reactivated) {
+          this.broadcastState(now, ws);
+        }
         return;
       }
       this.syncAndSchedule();
@@ -576,6 +633,9 @@ export class GameRoom implements DurableObject {
     }
 
     if (intent.type === 'SEND_EMOTE') {
+      if (reactivated) {
+        this.broadcastState(Date.now());
+      }
       const id = `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       this.broadcastToAll({
         type: 'EMOTE_EVENT',
@@ -587,6 +647,9 @@ export class GameRoom implements DurableObject {
     }
 
     if (intent.type === 'SEND_TAUNT') {
+      if (reactivated) {
+        this.broadcastState(Date.now());
+      }
       const cleanText = String(intent.text).trim().slice(0, 48);
       if (!cleanText) return;
       const id = `tn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -608,7 +671,7 @@ export class GameRoom implements DurableObject {
       this.seatSockets.delete(session.seatIndex);
       if (this.engine) {
         this.engine.setPlayerOnline(session.seatIndex, false);
-        this.syncAndSchedule();
+        this.broadcastState(Date.now());
       }
     }
 

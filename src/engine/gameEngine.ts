@@ -2,7 +2,6 @@ import {
   canBeat,
   evaluateCombo,
   getComboDisplayName,
-  getValidBeatingMoves,
   isChopMove,
 } from './combinations';
 import { cardPower, createDeck, isRedSuit, shuffleDeck, sortCards } from './deck';
@@ -69,7 +68,7 @@ const DEFAULT_BOTS: Array<{ nickname: string; avatar: string }> = [
 
 const PLACEMENT_LABELS = ['Nhất', 'Nhì', 'Ba', 'Tư'];
 
-export const TURN_DURATION_MS = 20_000;
+export const TURN_DURATION_MS = 30_000;
 
 export class GameEngine {
   roomCode: string;
@@ -808,17 +807,19 @@ export class GameEngine {
     const seatIndex = this.currentTurnSeat;
     if (this.tableCombo === null) {
       const seat = this.seats[seatIndex];
-      const moves = getValidBeatingMoves(seat.hand, null, this.rules, {
-        mustIncludeCardId: this.mustIncludeCardId,
-      });
-      if (moves.length > 0) {
-        return this.playCards(
-          seatIndex,
-          moves[0].cards.map((c) => c.id),
-          nowMs,
-        );
+      if (seat.hand.length === 0) {
+        return { ok: false, error: 'Không tìm thấy nước đi hợp lệ.' };
       }
-      return { ok: false, error: 'Không tìm thấy nước đi hợp lệ.' };
+      if (
+        this.mustIncludeCardId &&
+        seat.hand.some((c) => c.id === this.mustIncludeCardId)
+      ) {
+        return this.playCards(seatIndex, [this.mustIncludeCardId], nowMs);
+      }
+      const lowestCard = [...seat.hand].sort(
+        (a, b) => cardPower(a) - cardPower(b),
+      )[0];
+      return this.playCards(seatIndex, [lowestCard.id], nowMs);
     }
     return this.passTurn(seatIndex, nowMs);
   }

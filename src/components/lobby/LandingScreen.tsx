@@ -320,7 +320,7 @@ export function LandingScreen({
           id="build-version-tag"
           className="mt-2 font-mono-code text-[11px] font-medium tracking-wider text-emerald-200/50"
         >
-          v2.0-CF
+          v2.1-CF
         </span>
       </motion.div>
 

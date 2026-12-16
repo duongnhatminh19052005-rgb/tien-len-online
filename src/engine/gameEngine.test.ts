@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canBeat, evaluateCombo } from './combinations';
-import { GameEngine } from './gameEngine';
+import { GameEngine, TURN_DURATION_MS } from './gameEngine';
 import { detectToiTrang, evaluateThoiPenalties } from './specialHands';
 import type { Card, GameRules, Rank, SeatIndex, Suit } from './types';
 
@@ -442,5 +442,40 @@ describe('GameEngine rules, sanitization, and Cóng', () => {
       'Ba',
       'Tư',
     ]);
+  });
+
+  it('uses 30s turn timer and plays only the single lowest card on lead timeout or passes on follow timeout', () => {
+    expect(TURN_DURATION_MS).toBe(30_000);
+
+    const engine = new GameEngine('TMOT', 'host-1', 'Host', 'dragon');
+    engine.setRules(TLMN);
+    engine.roundNumber = 1;
+    engine.phase = 'PLAYING';
+    engine.currentTurnSeat = 0;
+
+    // Seat 0 holds a 3-card straight + pair + single; lead timeout must play only the single lowest card (4♠)
+    engine.seats[0].hand = [c(4, 0), c(4, 3), c(5, 1), c(6, 2), c(9, 0)];
+    engine.seats[1].hand = [c(7, 0), c(10, 0)];
+    engine.seats[2].hand = [c(8, 0), c(11, 0)];
+    engine.seats[3].hand = [c(12, 0), c(13, 0)];
+
+    const leadTimeout = engine.handleTurnTimeout(1000);
+    expect(leadTimeout.ok).toBe(true);
+    expect(engine.seats[0].hand.map((x) => x.id)).toEqual([
+      '4-3',
+      '5-1',
+      '6-2',
+      '9-0',
+    ]);
+    expect(engine.tableCombo?.type).toBe('SINGLE');
+    expect(engine.tableCombo?.cards.map((x) => x.id)).toEqual(['4-0']);
+    expect(engine.currentTurnSeat).toBe(1);
+
+    // Follow timeout on Seat 1 must pass rather than playing cards
+    const followTimeout = engine.handleTurnTimeout(2000);
+    expect(followTimeout.ok).toBe(true);
+    expect(engine.seats[1].hasPassed).toBe(true);
+    expect(engine.seats[1].hand).toHaveLength(2);
+    expect(engine.currentTurnSeat).toBe(2);
   });
 });

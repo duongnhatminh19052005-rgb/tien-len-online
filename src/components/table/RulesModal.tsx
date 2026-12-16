@@ -185,9 +185,9 @@ export function RulesModal({
                       </p>
                     </div>
                     <div className="rounded-lg bg-black/25 p-3 border border-white/5">
-                      <div className="font-bold text-white">Đánh Bài Cực Nhanh</div>
+                      <div className="font-bold text-white">Đánh Bài An Toàn</div>
                       <p className="mt-1 text-emerald-100/75">
-                        Nhấn đúp (double-click) hoặc vuốt lá bài lên trên để đánh ngay khi hợp lệ.
+                        Chạm từng lá (hoặc nhấn Gợi ý) để chọn bộ hợp lệ, sau đó nhấn nút <strong>Đánh</strong> để xác nhận đánh ra bàn.
                       </p>
                     </div>
                     <div className="rounded-lg bg-black/25 p-3 border border-white/5">
@@ -200,9 +200,9 @@ export function RulesModal({
                       </p>
                     </div>
                     <div className="rounded-lg bg-black/25 p-3 border border-white/5">
-                      <div className="font-bold text-white">Đồng Hồ 20 Giây</div>
+                      <div className="font-bold text-white">Đồng Hồ 30 Giây</div>
                       <p className="mt-1 text-emerald-100/75">
-                        Hết giờ sẽ tự Bỏ lượt (hoặc tự đánh bộ nhỏ nhất nếu đang giữ cái đi đầu).
+                        Hết 30 giây sẽ tự Bỏ lượt (hoặc tự đánh 1 lá lẻ nhỏ nhất nếu đang giữ cái đi đầu).
                       </p>
                     </div>
                   </div>
