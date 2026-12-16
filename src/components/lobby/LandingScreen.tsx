@@ -124,7 +124,7 @@ export function LandingScreen({
           Tiến Lên Online
         </h1>
         <p className="mt-1.5 text-center text-xs font-medium tracking-wide text-emerald-200/80 sm:text-sm">
-          Miền Nam &amp; Miền Trung · Chơi 4 người Online tức thì
+          Miền Nam &amp; Miền Trung · Chơi 4 người P2P tức thì
         </p>
 
         {/* Invite Notification */}

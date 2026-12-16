@@ -22,7 +22,6 @@ import type {
   SeatSlotType,
   TablePlayEntry,
 } from './types';
-import type { PublicSeatState } from '../network/protocol';
 
 interface InternalSeat {
   seatIndex: SeatIndex;
@@ -938,51 +937,6 @@ export class GameEngine {
         s.isReady = false;
       }
     }
-  }
-
-  findHumanSeatByPlayerId(playerId: string): SeatIndex | null {
-    const seat = this.seats.find(
-      (s) => s.slotType === 'HUMAN' && s.playerId === playerId,
-    );
-    return seat ? seat.seatIndex : null;
-  }
-
-  getPublicSeats(): PublicSeatState[] {
-    return this.seats.map((seat) => ({
-      seatIndex: seat.seatIndex,
-      slotType: seat.slotType,
-      playerId: seat.playerId,
-      nickname: seat.nickname,
-      avatar: seat.avatar,
-      isHost: seat.isHost,
-      isReady: seat.isReady,
-      isOnline: seat.isOnline,
-      cardCount: seat.hand.length,
-      hasPassed: seat.hasPassed,
-      finishRank: seat.finishRank,
-      isConged: seat.isConged,
-      score: seat.score,
-      lastAction: seat.lastAction,
-      revealedHand:
-        this.phase === 'ROUND_END' ? [...seat.hand] : undefined,
-    }));
-  }
-
-  getPrivateHandSnapshot(playerId: string): {
-    seatIndex: SeatIndex;
-    hand: Card[];
-    mustIncludeCardId: string | null;
-  } | null {
-    const seat = this.seats.find(
-      (s) => s.slotType === 'HUMAN' && s.playerId === playerId,
-    );
-    if (!seat) return null;
-    return {
-      seatIndex: seat.seatIndex,
-      hand: [...seat.hand],
-      mustIncludeCardId:
-        this.currentTurnSeat === seat.seatIndex ? this.mustIncludeCardId : null,
-    };
   }
 
   getSanitizedStateForPlayer(

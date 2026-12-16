@@ -8,15 +8,8 @@ import type {
   SanitizedRoomState,
   SeatIndex,
 } from '../engine/types';
-import { MqttRoomManager } from '../network/mqttRoomManager';
-import {
-  composeSanitizedRoomState,
-  type ConnectionStatus,
-  type MqttPrivateHandPayload,
-  type MqttRoomStatePayload,
-  type RoomEmoteSnapshot,
-  type RoomTauntSnapshot,
-} from '../network/protocol';
+import { PeerManager } from '../network/peerManager';
+import type { ConnectionStatus } from '../network/protocol';
 import { soundEngine } from '../utils/sound';
 import {
   generateRoomCode,
@@ -73,25 +66,8 @@ export function useGameController() {
   );
 
   const engineRef = useRef<GameEngine | null>(null);
-  const transportRef = useRef<MqttRoomManager | null>(null);
+  const peerRef = useRef<PeerManager | null>(null);
   const isHostRef = useRef(false);
-  const hostPlayerIdRef = useRef<string>(profile.playerId);
-
-  // Host MQTT sync state
-  const stateSeqRef = useRef(0);
-  const lastPublishedEmoteRef = useRef<RoomEmoteSnapshot | null>(null);
-  const lastPublishedTauntRef = useRef<RoomTauntSnapshot | null>(null);
-  const lastHandPayloadsRef = useRef<Map<string, string>>(new Map());
-
-  // Guest MQTT sync state
-  const guestPublicStateRef = useRef<MqttRoomStatePayload | null>(null);
-  const guestPrivateHandRef = useRef<Extract<
-    MqttPrivateHandPayload,
-    { status: 'ACCEPTED' }
-  > | null>(null);
-  const guestSeenEmoteIdRef = useRef<string | null>(null);
-  const guestSeenTauntIdRef = useRef<string | null>(null);
-  const guestInitializedSnapshotRef = useRef(false);
 
   const turnTimerRef = useRef<number | null>(null);
   const botTimerRef = useRef<number | null>(null);
@@ -143,27 +119,24 @@ export function useGameController() {
     }, 2800);
   }, []);
 
-  const triggerEmote = useCallback(
-    (seatIndex: SeatIndex, emote: EmoteId, id: string) => {
-      soundEngine.playEmotePop();
-      setActiveEmotes((prev) => ({
-        ...prev,
-        [seatIndex]: { id, emote },
-      }));
-      const oldTimer = emoteTimersRef.current[seatIndex];
-      if (oldTimer !== undefined) {
-        window.clearTimeout(oldTimer);
-      }
-      emoteTimersRef.current[seatIndex] = window.setTimeout(() => {
-        setActiveEmotes((prev) => {
-          const next = { ...prev };
-          delete next[seatIndex];
-          return next;
-        });
-      }, 2600);
-    },
-    [],
-  );
+  const triggerEmote = useCallback((seatIndex: SeatIndex, emote: EmoteId, id: string) => {
+    soundEngine.playEmotePop();
+    setActiveEmotes((prev) => ({
+      ...prev,
+      [seatIndex]: { id, emote },
+    }));
+    const oldTimer = emoteTimersRef.current[seatIndex];
+    if (oldTimer !== undefined) {
+      window.clearTimeout(oldTimer);
+    }
+    emoteTimersRef.current[seatIndex] = window.setTimeout(() => {
+      setActiveEmotes((prev) => {
+        const next = { ...prev };
+        delete next[seatIndex];
+        return next;
+      });
+    }, 2600);
+  }, []);
 
   const triggerTaunt = useCallback(
     (seatIndex: SeatIndex, text: string, id: string) => {
@@ -212,8 +185,7 @@ export function useGameController() {
 
       // Play sound synced with card fly-in arrival on the center pile
       const lastEntry =
-        nextState.tablePlayHistory[nextState.tablePlayHistory.length - 1] ??
-        null;
+        nextState.tablePlayHistory[nextState.tablePlayHistory.length - 1] ?? null;
       if (lastEntry && lastEntry.id !== prevPlayIdRef.current) {
         prevPlayIdRef.current = lastEntry.id;
         if (playSoundTimerRef.current !== null) {
@@ -249,17 +221,11 @@ export function useGameController() {
 
       // Banner display + Vietnamese voice callouts
       let announcedBannerThisTick = false;
-      if (
-        nextState.lastBanner &&
-        nextState.lastBanner.id !== prevBannerIdRef.current
-      ) {
+      if (nextState.lastBanner && nextState.lastBanner.id !== prevBannerIdRef.current) {
         triggerBanner(nextState.lastBanner);
         voiceEngine.announceBanner(nextState.lastBanner.kind);
         announcedBannerThisTick = true;
-        if (
-          nextState.lastBanner.kind === 'TOI_TRANG' ||
-          nextState.lastBanner.kind === 'CONG'
-        ) {
+        if (nextState.lastBanner.kind === 'TOI_TRANG' || nextState.lastBanner.kind === 'CONG') {
           soundEngine.playChopImpact();
         }
       }
@@ -302,228 +268,134 @@ export function useGameController() {
     [triggerBanner],
   );
 
-  const publishHostSnapshot = useCallback((forceHandPlayerId?: string) => {
-    const engine = engineRef.current;
-    const transport = transportRef.current;
-    if (!engine || !isHostRef.current || !transport) return;
+  const syncHostAndScheduleRef = useRef<() => void>(() => {});
 
-    const sessionId = transport.getSessionId();
-    if (!sessionId) return;
+  const syncHostAndSchedule = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine || !isHostRef.current) return;
 
     const now = Date.now();
-    stateSeqRef.current += 1;
-    const seq = stateSeqRef.current;
+    const hostState = engine.getSanitizedStateForPlayer(0, now);
+    applyStateWithEffects(hostState);
 
-    const elapsed =
-      engine.phase === 'PLAYING' ? Math.max(0, now - engine.turnStartTimeMs) : 0;
-    const turnRemainingMs =
-      engine.phase === 'PLAYING'
-        ? Math.max(0, engine.turnDurationMs - elapsed)
-        : 0;
-
-    // Publish private 13-card hands before state snapshot so guests always have cards on phase transition
-    for (const seat of engine.seats) {
-      if (seat.seatIndex === 0 || seat.slotType !== 'HUMAN' || !seat.playerId) {
-        continue;
-      }
-      const handSnap = engine.getPrivateHandSnapshot(seat.playerId);
-      if (!handSnap) continue;
-      const fingerprint = JSON.stringify({
-        seatIndex: handSnap.seatIndex,
-        roundNumber: engine.roundNumber,
-        hand: handSnap.hand,
-        mustIncludeCardId: handSnap.mustIncludeCardId,
-      });
-      if (
-        forceHandPlayerId === seat.playerId ||
-        lastHandPayloadsRef.current.get(seat.playerId) !== fingerprint
-      ) {
-        lastHandPayloadsRef.current.set(seat.playerId, fingerprint);
-        transport.publishPlayerHand(seat.playerId, {
-          status: 'ACCEPTED',
-          sessionId,
-          roomCode: engine.roomCode,
-          playerId: seat.playerId,
-          seatIndex: handSnap.seatIndex,
-          roundNumber: engine.roundNumber,
-          stateSeq: seq,
-          hand: handSnap.hand,
-          mustIncludeCardId: handSnap.mustIncludeCardId,
-          timestamp: now,
-        });
-      }
+    if (peerRef.current) {
+      peerRef.current.broadcastHostStates((seat) =>
+        engine.getSanitizedStateForPlayer(seat, now),
+      );
     }
 
-    const snapshot: MqttRoomStatePayload = {
-      meta: {
-        roomCode: engine.roomCode,
-        sessionId,
-        hostPlayerId: hostPlayerIdRef.current,
-        phase: engine.phase,
-        rules: { ...engine.rules },
-        roundNumber: engine.roundNumber,
-        stateSeq: seq,
-        updatedAt: now,
-        status: 'ACTIVE',
-      },
-      seats: engine.getPublicSeats(),
-      publicState: {
-        currentTurnSeat: engine.currentTurnSeat,
-        turnSeq: engine.turnSeq,
-        turnDurationMs: engine.turnDurationMs,
-        turnRemainingMs,
-        tableCombo: engine.tableCombo ? { ...engine.tableCombo } : null,
-        tablePlayHistory: [...engine.tablePlayHistory],
-        playedTwos: [...engine.playedTwos],
-        lastPlayedBy: engine.lastPlayedBy,
-        lastBanner: engine.lastBanner,
-        roundResults: engine.roundResults,
-        chopLog: [...engine.chopLog],
-        lastEmote: lastPublishedEmoteRef.current,
-        lastTaunt: lastPublishedTauntRef.current,
-      },
-    };
-    transport.publishRoomState(snapshot);
-  }, []);
+    clearTimers();
 
-  const syncHostAndScheduleRef = useRef<(forceHandPlayerId?: string) => void>(
-    () => {},
-  );
+    if (engine.phase !== 'PLAYING' || engine.currentTurnSeat === null) {
+      return;
+    }
 
-  const syncHostAndSchedule = useCallback(
-    (forceHandPlayerId?: string) => {
-      const engine = engineRef.current;
-      if (!engine || !isHostRef.current) return;
+    const activeTurnSeat = engine.currentTurnSeat;
+    const seatObj = engine.seats[activeTurnSeat];
+    const isDisconnectedHuman =
+      seatObj.slotType === 'HUMAN' && !seatObj.isOnline;
 
-      const now = Date.now();
-      const hostState = engine.getSanitizedStateForPlayer(0, now);
-      applyStateWithEffects(hostState);
-      publishHostSnapshot(forceHandPlayerId);
+    const timeoutDuration = isDisconnectedHuman ? 6000 : TURN_DURATION_MS;
+    turnTimerRef.current = window.setTimeout(() => {
+      const currentEngine = engineRef.current;
+      if (!currentEngine || currentEngine.phase !== 'PLAYING') return;
+      currentEngine.handleTurnTimeout(Date.now());
+      syncHostAndScheduleRef.current();
+    }, timeoutDuration);
 
-      clearTimers();
-
-      if (engine.phase !== 'PLAYING' || engine.currentTurnSeat === null) {
-        return;
-      }
-
-      const activeTurnSeat = engine.currentTurnSeat;
-      const seatObj = engine.seats[activeTurnSeat];
-      const isDisconnectedHuman =
-        seatObj.slotType === 'HUMAN' && !seatObj.isOnline;
-
-      const timeoutDuration = isDisconnectedHuman ? 6000 : TURN_DURATION_MS;
-      turnTimerRef.current = window.setTimeout(() => {
-        const currentEngine = engineRef.current;
-        if (!currentEngine || currentEngine.phase !== 'PLAYING') return;
-        currentEngine.handleTurnTimeout(Date.now());
-        syncHostAndScheduleRef.current();
-      }, timeoutDuration);
-
-      // Out-of-turn bot check (TLMN 4 Đôi thông chop)
-      if (engine.rules.region === 'TLMN' && engine.tableCombo !== null) {
-        for (const s of engine.seats) {
-          if (
-            s.slotType === 'BOT' &&
-            s.finishRank === null &&
-            !s.isConged &&
-            s.seatIndex !== engine.lastPlayedBy &&
-            s.seatIndex !== activeTurnSeat
-          ) {
-            const chopCards = chooseBotMove(
-              s.hand,
-              engine.tableCombo,
-              engine.rules,
-              {
-                mustIncludeCardId: null,
-                opponentCardCounts: engine.seats
-                  .filter(
-                    (o) =>
-                      o.seatIndex !== s.seatIndex &&
-                      o.slotType !== 'OPEN' &&
-                      o.finishRank === null,
-                  )
-                  .map((o) => o.hand.length),
-                nextOpponentCardCount: 13,
-                isOutOfTurn: true,
-              },
-            );
-            if (chopCards && chopCards.length > 0) {
-              const targetSeat = s.seatIndex;
-              outOfTurnBotTimerRef.current = window.setTimeout(() => {
-                const cur = engineRef.current;
-                if (!cur || cur.phase !== 'PLAYING') return;
-                const res = cur.playCards(
-                  targetSeat,
-                  chopCards.map((c) => c.id),
-                  Date.now(),
-                );
-                if (res.ok) {
-                  syncHostAndScheduleRef.current();
-                }
-              }, 1500);
-              break;
-            }
+    // Out-of-turn bot check (TLMN 4 Đôi thông chop)
+    if (engine.rules.region === 'TLMN' && engine.tableCombo !== null) {
+      for (const s of engine.seats) {
+        if (
+          s.slotType === 'BOT' &&
+          s.finishRank === null &&
+          !s.isConged &&
+          s.seatIndex !== engine.lastPlayedBy &&
+          s.seatIndex !== activeTurnSeat
+        ) {
+          const chopCards = chooseBotMove(s.hand, engine.tableCombo, engine.rules, {
+            mustIncludeCardId: null,
+            opponentCardCounts: engine.seats
+              .filter((o) => o.seatIndex !== s.seatIndex && o.slotType !== 'OPEN' && o.finishRank === null)
+              .map((o) => o.hand.length),
+            nextOpponentCardCount: 13,
+            isOutOfTurn: true,
+          });
+          if (chopCards && chopCards.length > 0) {
+            const targetSeat = s.seatIndex;
+            outOfTurnBotTimerRef.current = window.setTimeout(() => {
+              const cur = engineRef.current;
+              if (!cur || cur.phase !== 'PLAYING') return;
+              const res = cur.playCards(
+                targetSeat,
+                chopCards.map((c) => c.id),
+                Date.now(),
+              );
+              if (res.ok) {
+                syncHostAndScheduleRef.current();
+              }
+            }, 1500);
+            break;
           }
         }
       }
+    }
 
-      // Current turn bot AI execution (1,100ms - 1,800ms natural pacing + 900ms deal buffer on round opening)
-      if (seatObj.slotType === 'BOT') {
-        const isRoundOpening =
-          engine.tablePlayHistory.length === 0 &&
-          engine.seats.every(
-            (s) => s.slotType === 'OPEN' || s.hand.length === 13,
+    // Current turn bot AI execution (1,100ms - 1,800ms natural pacing + 900ms deal buffer on round opening)
+    if (seatObj.slotType === 'BOT') {
+      const isRoundOpening =
+        engine.tablePlayHistory.length === 0 &&
+        engine.seats.every(
+          (s) => s.slotType === 'OPEN' || s.hand.length === 13,
+        );
+      const delay =
+        1100 +
+        Math.floor(Math.random() * 701) +
+        (isRoundOpening ? 900 : 0);
+      botTimerRef.current = window.setTimeout(() => {
+        const cur = engineRef.current;
+        if (
+          !cur ||
+          cur.phase !== 'PLAYING' ||
+          cur.currentTurnSeat !== activeTurnSeat
+        ) {
+          return;
+        }
+        const botSeat = cur.seats[activeTurnSeat];
+        const nextIdx = ((activeTurnSeat + 1) % 4) as SeatIndex;
+        const move = chooseBotMove(botSeat.hand, cur.tableCombo, cur.rules, {
+          mustIncludeCardId: cur.mustIncludeCardId,
+          opponentCardCounts: cur.seats
+            .filter(
+              (o) =>
+                o.seatIndex !== activeTurnSeat &&
+                o.slotType !== 'OPEN' &&
+                o.finishRank === null &&
+                !o.isConged,
+            )
+            .map((o) => o.hand.length),
+          nextOpponentCardCount: cur.seats[nextIdx].hand.length,
+        });
+
+        if (move && move.length > 0) {
+          const res = cur.playCards(
+            activeTurnSeat,
+            move.map((c) => c.id),
+            Date.now(),
           );
-        const delay =
-          1100 +
-          Math.floor(Math.random() * 701) +
-          (isRoundOpening ? 900 : 0);
-        botTimerRef.current = window.setTimeout(() => {
-          const cur = engineRef.current;
-          if (
-            !cur ||
-            cur.phase !== 'PLAYING' ||
-            cur.currentTurnSeat !== activeTurnSeat
-          ) {
-            return;
+          if (!res.ok) {
+            cur.handleTurnTimeout(Date.now());
           }
-          const botSeat = cur.seats[activeTurnSeat];
-          const nextIdx = ((activeTurnSeat + 1) % 4) as SeatIndex;
-          const move = chooseBotMove(botSeat.hand, cur.tableCombo, cur.rules, {
-            mustIncludeCardId: cur.mustIncludeCardId,
-            opponentCardCounts: cur.seats
-              .filter(
-                (o) =>
-                  o.seatIndex !== activeTurnSeat &&
-                  o.slotType !== 'OPEN' &&
-                  o.finishRank === null &&
-                  !o.isConged,
-              )
-              .map((o) => o.hand.length),
-            nextOpponentCardCount: cur.seats[nextIdx].hand.length,
-          });
-
-          if (move && move.length > 0) {
-            const res = cur.playCards(
-              activeTurnSeat,
-              move.map((c) => c.id),
-              Date.now(),
-            );
-            if (!res.ok) {
-              cur.handleTurnTimeout(Date.now());
-            }
-          } else {
-            const passRes = cur.passTurn(activeTurnSeat, Date.now());
-            if (!passRes.ok) {
-              cur.handleTurnTimeout(Date.now());
-            }
+        } else {
+          const passRes = cur.passTurn(activeTurnSeat, Date.now());
+          if (!passRes.ok) {
+            cur.handleTurnTimeout(Date.now());
           }
-          syncHostAndScheduleRef.current();
-        }, delay);
-      }
-    },
-    [applyStateWithEffects, clearTimers, publishHostSnapshot],
-  );
+        }
+        syncHostAndScheduleRef.current();
+      }, delay);
+    }
+  }, [applyStateWithEffects, clearTimers]);
 
   useEffect(() => {
     syncHostAndScheduleRef.current = syncHostAndSchedule;
@@ -558,26 +430,12 @@ export function useGameController() {
 
   const leaveRoom = useCallback(() => {
     clearTimers();
-    if (transportRef.current) {
-      if (!isHostRef.current) {
-        transportRef.current.leaveGracefully();
-      } else {
-        transportRef.current.destroy();
-      }
-      transportRef.current = null;
+    if (peerRef.current) {
+      peerRef.current.destroy();
+      peerRef.current = null;
     }
     engineRef.current = null;
     isHostRef.current = false;
-    stateSeqRef.current = 0;
-    lastPublishedEmoteRef.current = null;
-    lastPublishedTauntRef.current = null;
-    lastHandPayloadsRef.current.clear();
-    guestPublicStateRef.current = null;
-    guestPrivateHandRef.current = null;
-    guestSeenEmoteIdRef.current = null;
-    guestSeenTauntIdRef.current = null;
-    guestInitializedSnapshotRef.current = false;
-
     prevRoundRef.current = 0;
     prevTurnSeqRef.current = 0;
     prevPhaseRef.current = null;
@@ -594,164 +452,115 @@ export function useGameController() {
     setUrlRoomCode(null);
   }, [clearTimers]);
 
-  const startHostTransportRef = useRef<
-    (code: string, hostPlayerId: string) => void
-  >(() => {});
+  const startHostPeerRef = useRef<(code: string) => void>(() => {});
 
-  const startHostTransport = useCallback(
-    (code: string, hostPlayerId: string) => {
-      const transport = new MqttRoomManager();
-      transportRef.current = transport;
-      hostPlayerIdRef.current = hostPlayerId;
+  const startHostPeer = useCallback(
+    (code: string) => {
+      const peer = new PeerManager();
+      peerRef.current = peer;
 
-      transport.startHost(code, hostPlayerId, {
+      peer.startHost(code, {
         onStatusChange: (status, err) => {
           setConnectionStatus(status);
           setConnectionError(err ?? null);
         },
-        onConnected: () => {
-          lastHandPayloadsRef.current.clear();
-          publishHostSnapshot();
+        onHostIdTaken: () => {
+          const eng = engineRef.current;
+          if (!eng) return;
+          const freshCode = generateRoomCode();
+          eng.roomCode = freshCode;
+          setUrlRoomCode(freshCode);
+          syncHostAndScheduleRef.current();
+          startHostPeerRef.current(freshCode);
         },
-        onGuestAction: (action) => {
+        onGuestIntent: (_peerId, boundSeat, intent, reply, bindSeat) => {
           const eng = engineRef.current;
           if (!eng) return;
 
-          if (action.type === 'JOIN') {
+          if (intent.type === 'JOIN_ROOM') {
             const joinRes = eng.joinHuman(
-              action.playerId,
-              action.payload.nickname,
-              action.payload.avatar,
+              intent.playerId,
+              intent.nickname,
+              intent.avatar,
             );
             if (!joinRes.ok || joinRes.seatIndex === undefined) {
-              transportRef.current?.publishPlayerHand(
-                action.playerId,
-                {
-                  status: 'REJECTED',
-                  sessionId: transportRef.current.getSessionId(),
-                  roomCode: eng.roomCode,
-                  playerId: action.playerId,
-                  reason: joinRes.error || 'Không thể vào phòng.',
-                  timestamp: Date.now(),
-                },
-                { retain: false },
-              );
+              reply({
+                type: 'JOIN_REJECTED',
+                reason: joinRes.error || 'Không thể vào phòng.',
+              });
               return;
             }
-            syncHostAndScheduleRef.current(action.playerId);
+            bindSeat(joinRes.seatIndex);
+            reply({
+              type: 'JOIN_ACCEPTED',
+              seatIndex: joinRes.seatIndex,
+              state: eng.getSanitizedStateForPlayer(joinRes.seatIndex, Date.now()),
+            });
+            syncHostAndScheduleRef.current();
             return;
           }
 
-          const seatIndex = eng.findHumanSeatByPlayerId(action.playerId);
-          if (seatIndex === null) return;
+          if (boundSeat === null) {
+            reply({
+              type: 'JOIN_REJECTED',
+              reason: 'Chưa xác thực ghế ngồi.',
+            });
+            return;
+          }
 
-          if (action.type === 'TOGGLE_READY') {
-            eng.toggleReady(seatIndex);
+          if (intent.type === 'TOGGLE_READY') {
+            eng.toggleReady(boundSeat);
             syncHostAndScheduleRef.current();
-          } else if (action.type === 'PLAY_CARDS') {
-            const res = eng.playCards(
-              seatIndex,
-              action.payload.cardIds,
-              Date.now(),
-            );
-            if (!res.ok) {
-              const handSnap = eng.getPrivateHandSnapshot(action.playerId);
-              if (handSnap && transportRef.current) {
-                transportRef.current.publishPlayerHand(
-                  action.playerId,
-                  {
-                    status: 'ACCEPTED',
-                    sessionId: transportRef.current.getSessionId(),
-                    roomCode: eng.roomCode,
-                    playerId: action.playerId,
-                    seatIndex: handSnap.seatIndex,
-                    roundNumber: eng.roundNumber,
-                    stateSeq: stateSeqRef.current,
-                    hand: handSnap.hand,
-                    mustIncludeCardId: handSnap.mustIncludeCardId,
-                    errorNotice: res.error || 'Nước đi không hợp lệ.',
-                    timestamp: Date.now(),
-                  },
-                  { retain: false },
-                );
-              }
+          } else if (intent.type === 'PLAY_CARDS') {
+            const res = eng.playCards(boundSeat, intent.cardIds, Date.now());
+            if (!res.ok && res.error) {
+              reply({ type: 'STATE_SYNC', state: eng.getSanitizedStateForPlayer(boundSeat, Date.now()) });
             } else {
               syncHostAndScheduleRef.current();
             }
-          } else if (action.type === 'PASS_TURN') {
-            const res = eng.passTurn(seatIndex, Date.now());
+          } else if (intent.type === 'PASS_TURN') {
+            const res = eng.passTurn(boundSeat, Date.now());
             if (!res.ok) {
-              const handSnap = eng.getPrivateHandSnapshot(action.playerId);
-              if (handSnap && transportRef.current) {
-                transportRef.current.publishPlayerHand(
-                  action.playerId,
-                  {
-                    status: 'ACCEPTED',
-                    sessionId: transportRef.current.getSessionId(),
-                    roomCode: eng.roomCode,
-                    playerId: action.playerId,
-                    seatIndex: handSnap.seatIndex,
-                    roundNumber: eng.roundNumber,
-                    stateSeq: stateSeqRef.current,
-                    hand: handSnap.hand,
-                    mustIncludeCardId: handSnap.mustIncludeCardId,
-                    errorNotice: res.error || 'Không thể bỏ lượt lúc này.',
-                    timestamp: Date.now(),
-                  },
-                  { retain: false },
-                );
-              }
+              reply({ type: 'STATE_SYNC', state: eng.getSanitizedStateForPlayer(boundSeat, Date.now()) });
             } else {
               syncHostAndScheduleRef.current();
             }
-          } else if (action.type === 'SEND_EMOTE') {
+          } else if (intent.type === 'SEND_EMOTE') {
             const id = `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-            triggerEmote(seatIndex, action.payload.emote, id);
-            lastPublishedEmoteRef.current = {
+            triggerEmote(boundSeat, intent.emote, id);
+            peerRef.current?.broadcastHostMessage({
+              type: 'EMOTE_EVENT',
+              seatIndex: boundSeat,
+              emote: intent.emote,
               id,
-              seatIndex,
-              emote: action.payload.emote,
-              timestamp: Date.now(),
-            };
-            publishHostSnapshot();
-          } else if (action.type === 'SEND_TAUNT') {
-            const cleanText = String(action.payload.text).trim().slice(0, 48);
+            });
+          } else if (intent.type === 'SEND_TAUNT') {
+            const cleanText = String(intent.text).trim().slice(0, 48);
             if (!cleanText) return;
             const id = `tn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-            triggerTaunt(seatIndex, cleanText, id);
-            lastPublishedTauntRef.current = {
-              id,
-              seatIndex,
+            triggerTaunt(boundSeat, cleanText, id);
+            peerRef.current?.broadcastHostMessage({
+              type: 'TAUNT_EVENT',
+              seatIndex: boundSeat,
               text: cleanText,
-              timestamp: Date.now(),
-            };
-            publishHostSnapshot();
-          } else if (action.type === 'LEAVE_ROOM') {
-            if (eng.phase !== 'PLAYING') {
-              eng.kickHumanSeat(seatIndex);
-              lastHandPayloadsRef.current.delete(action.playerId);
-            } else {
-              eng.setPlayerOnline(seatIndex, false);
-            }
-            syncHostAndScheduleRef.current();
+              id,
+            });
           }
         },
-        onGuestPresence: (playerId, online) => {
+        onGuestDisconnected: (seatIndex) => {
           const eng = engineRef.current;
           if (!eng) return;
-          const seatIndex = eng.findHumanSeatByPlayerId(playerId);
-          if (seatIndex === null) return;
-          eng.setPlayerOnline(seatIndex, online);
+          eng.setPlayerOnline(seatIndex, false);
           syncHostAndScheduleRef.current();
         },
       });
     },
-    [publishHostSnapshot, triggerEmote, triggerTaunt],
+    [triggerEmote, triggerTaunt],
   );
 
   useEffect(() => {
-    startHostTransportRef.current = startHostTransport;
-  }, [startHostTransport]);
+    startHostPeerRef.current = startHostPeer;
+  }, [startHostPeer]);
 
   const createRoom = useCallback(
     (overrideProfile?: PlayerProfile, options?: { offlineOnly?: boolean }) => {
@@ -763,7 +572,6 @@ export function useGameController() {
       };
       savePlayerProfile(cleanProfile);
       setProfile(cleanProfile);
-      hostPlayerIdRef.current = cleanProfile.playerId;
 
       const code = generateRoomCode();
       const engine = new GameEngine(
@@ -788,15 +596,11 @@ export function useGameController() {
         syncHostAndScheduleRef.current();
         hostStartTimerRef.current = window.setTimeout(() => {
           hostStartTimerRef.current = null;
-          if (
-            !engineRef.current ||
-            engineRef.current.roomCode !== code ||
-            !isHostRef.current
-          ) {
+          if (!engineRef.current || engineRef.current.roomCode !== code || !isHostRef.current) {
             return;
           }
           try {
-            startHostTransportRef.current(code, cleanProfile.playerId);
+            startHostPeerRef.current(code);
           } catch {
             setConnectionStatus('offline');
             setConnectionError(
@@ -815,7 +619,7 @@ export function useGameController() {
     setConnectionError(null);
     setConnectionStatus('connecting');
     try {
-      startHostTransportRef.current(eng.roomCode, hostPlayerIdRef.current);
+      startHostPeerRef.current(eng.roomCode);
     } catch {
       setConnectionStatus('offline');
       setConnectionError(
@@ -830,16 +634,6 @@ export function useGameController() {
     },
     [createRoom],
   );
-
-  const recomposeGuestState = useCallback(() => {
-    const snap = guestPublicStateRef.current;
-    const myHand = guestPrivateHandRef.current;
-    if (!snap || !myHand || snap.meta.sessionId !== myHand.sessionId) {
-      return;
-    }
-    const composed = composeSanitizedRoomState(snap, myHand);
-    applyStateWithEffects(composed);
-  }, [applyStateWithEffects]);
 
   const joinRoom = useCallback(
     (rawCode: string, overrideProfile?: PlayerProfile) => {
@@ -864,9 +658,9 @@ export function useGameController() {
       setConnectionStatus('connecting');
 
       try {
-        const transport = new MqttRoomManager();
-        transportRef.current = transport;
-        transport.joinRoom(
+        const peer = new PeerManager();
+        peerRef.current = peer;
+        peer.joinRoom(
           code,
           cleanProfile.playerId,
           cleanProfile.nickname,
@@ -880,57 +674,23 @@ export function useGameController() {
                 if (err) showToast(err);
               }
             },
-            onRoomState: (snapshot) => {
-              guestPublicStateRef.current = snapshot;
-              if (!guestInitializedSnapshotRef.current) {
-                guestInitializedSnapshotRef.current = true;
-                guestSeenEmoteIdRef.current =
-                  snapshot.publicState.lastEmote?.id ?? null;
-                guestSeenTauntIdRef.current =
-                  snapshot.publicState.lastTaunt?.id ?? null;
-              } else {
-                const em = snapshot.publicState.lastEmote;
-                if (em && em.id !== guestSeenEmoteIdRef.current) {
-                  guestSeenEmoteIdRef.current = em.id;
-                  triggerEmote(em.seatIndex, em.emote, em.id);
-                }
-                const tn = snapshot.publicState.lastTaunt;
-                if (tn && tn.id !== guestSeenTauntIdRef.current) {
-                  guestSeenTauntIdRef.current = tn.id;
-                  triggerTaunt(tn.seatIndex, tn.text, tn.id);
-                }
+            onHostMessage: (msg) => {
+              if (msg.type === 'JOIN_ACCEPTED' || msg.type === 'STATE_SYNC') {
+                applyStateWithEffects(msg.state);
+              } else if (msg.type === 'JOIN_REJECTED') {
+                showToast(msg.reason);
+                setConnectionError(msg.reason);
+                setActiveGuestRoom(null);
+              } else if (msg.type === 'EMOTE_EVENT') {
+                triggerEmote(msg.seatIndex, msg.emote, msg.id);
+              } else if (msg.type === 'TAUNT_EVENT') {
+                triggerTaunt(msg.seatIndex, msg.text, msg.id);
+              } else if (msg.type === 'BANNER_EVENT') {
+                triggerBanner(msg.banner);
+              } else if (msg.type === 'HOST_CLOSING') {
+                showToast(msg.reason);
+                setActiveGuestRoom(null);
               }
-              recomposeGuestState();
-            },
-            onPrivateHand: (hand) => {
-              if (hand.errorNotice) {
-                showToast(hand.errorNotice);
-              }
-              guestPrivateHandRef.current = hand;
-              recomposeGuestState();
-            },
-            onJoinRejected: (reason) => {
-              showToast(reason);
-              setConnectionError(reason);
-              setConnectionStatus('error');
-              setActiveGuestRoom(null);
-              setUrlRoomCode(null);
-            },
-            onHostClosing: (reason) => {
-              clearTimers();
-              transportRef.current = null;
-              guestPublicStateRef.current = null;
-              guestPrivateHandRef.current = null;
-              guestInitializedSnapshotRef.current = false;
-              setRoomState(null);
-              setActiveBanner(null);
-              setActiveEmotes({});
-              setActiveTaunts({});
-              setActiveGuestRoom(null);
-              setUrlRoomCode(null);
-              setConnectionStatus('error');
-              setConnectionError(reason);
-              showToast(reason);
             },
           },
         );
@@ -942,15 +702,7 @@ export function useGameController() {
         setActiveGuestRoom(null);
       }
     },
-    [
-      clearTimers,
-      leaveRoom,
-      profile,
-      recomposeGuestState,
-      showToast,
-      triggerEmote,
-      triggerTaunt,
-    ],
+    [applyStateWithEffects, leaveRoom, profile, showToast, triggerBanner, triggerEmote, triggerTaunt],
   );
 
   const joinRoomRef = useRef(joinRoom);
@@ -1017,11 +769,8 @@ export function useGameController() {
         syncHostAndScheduleRef.current();
         return true;
       }
-      if (transportRef.current) {
-        transportRef.current.sendGuestAction({
-          type: 'PLAY_CARDS',
-          payload: { cardIds },
-        });
+      if (peerRef.current) {
+        peerRef.current.sendGuestIntent({ type: 'PLAY_CARDS', cardIds });
         return true;
       }
       return false;
@@ -1039,11 +788,8 @@ export function useGameController() {
       syncHostAndScheduleRef.current();
       return true;
     }
-    if (transportRef.current) {
-      transportRef.current.sendGuestAction({
-        type: 'PASS_TURN',
-        payload: {},
-      });
+    if (peerRef.current) {
+      peerRef.current.sendGuestIntent({ type: 'PASS_TURN' });
       return true;
     }
     return false;
@@ -1055,11 +801,8 @@ export function useGameController() {
       syncHostAndScheduleRef.current();
       return;
     }
-    if (transportRef.current) {
-      transportRef.current.sendGuestAction({
-        type: 'TOGGLE_READY',
-        payload: {},
-      });
+    if (peerRef.current) {
+      peerRef.current.sendGuestIntent({ type: 'TOGGLE_READY' });
     }
   }, []);
 
@@ -1068,23 +811,19 @@ export function useGameController() {
       if (isHostRef.current && engineRef.current) {
         const id = `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         triggerEmote(0, emote, id);
-        lastPublishedEmoteRef.current = {
-          id,
+        peerRef.current?.broadcastHostMessage({
+          type: 'EMOTE_EVENT',
           seatIndex: 0,
           emote,
-          timestamp: Date.now(),
-        };
-        publishHostSnapshot();
+          id,
+        });
         return;
       }
-      if (transportRef.current) {
-        transportRef.current.sendGuestAction({
-          type: 'SEND_EMOTE',
-          payload: { emote },
-        });
+      if (peerRef.current) {
+        peerRef.current.sendGuestIntent({ type: 'SEND_EMOTE', emote });
       }
     },
-    [publishHostSnapshot, triggerEmote],
+    [triggerEmote],
   );
 
   const sendTaunt = useCallback(
@@ -1094,23 +833,19 @@ export function useGameController() {
       if (isHostRef.current && engineRef.current) {
         const id = `tn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         triggerTaunt(0, cleanText, id);
-        lastPublishedTauntRef.current = {
-          id,
+        peerRef.current?.broadcastHostMessage({
+          type: 'TAUNT_EVENT',
           seatIndex: 0,
           text: cleanText,
-          timestamp: Date.now(),
-        };
-        publishHostSnapshot();
+          id,
+        });
         return;
       }
-      if (transportRef.current) {
-        transportRef.current.sendGuestAction({
-          type: 'SEND_TAUNT',
-          payload: { text: cleanText },
-        });
+      if (peerRef.current) {
+        peerRef.current.sendGuestIntent({ type: 'SEND_TAUNT', text: cleanText });
       }
     },
-    [publishHostSnapshot, triggerTaunt],
+    [triggerTaunt],
   );
 
   useEffect(() => {
@@ -1118,7 +853,7 @@ export function useGameController() {
     const activeGuestCode = getActiveGuestRoom();
     if (!urlCode || !activeGuestCode || urlCode !== activeGuestCode) return;
     const timer = window.setTimeout(() => {
-      if (!engineRef.current && !transportRef.current) {
+      if (!engineRef.current && !peerRef.current) {
         joinRoomRef.current(urlCode);
       }
     }, 0);
@@ -1128,9 +863,9 @@ export function useGameController() {
   useEffect(() => {
     return () => {
       clearTimers();
-      if (transportRef.current) {
-        transportRef.current.destroy();
-        transportRef.current = null;
+      if (peerRef.current) {
+        peerRef.current.destroy();
+        peerRef.current = null;
       }
     };
   }, [clearTimers]);
