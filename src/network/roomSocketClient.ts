@@ -5,7 +5,8 @@ import type { ClientIntent, ConnectionStatus, ServerMessage } from './protocol';
 export const DEFAULT_WORKER_WS_URL =
   'wss://tien-len-worker.duongnhatminh19052005.workers.dev';
 
-const CONNECT_TIMEOUT_MS = 4_000;
+const CREATE_CONNECT_TIMEOUT_MS = 5_000;
+const JOIN_CONNECT_TIMEOUT_MS = 8_000;
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const HEARTBEAT_TIMEOUT_MS = 15_000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 3000, 5000, 5000, 5000];
@@ -51,6 +52,7 @@ export class RoomSocketClient {
   private handshakeSettled = false;
   private reconnectAttempts = 0;
   private lastPongMs = 0;
+  private lifecycleBound = false;
 
   private connectTimer: number | null = null;
   private heartbeatTimer: number | null = null;
@@ -61,7 +63,65 @@ export class RoomSocketClient {
     this.destroyed = false;
     this.wasEverJoined = false;
     this.reconnectAttempts = 0;
+    this.bindLifecycleListeners();
     this.openSocket();
+  }
+
+  private handleVisibilityOrOnline = (): void => {
+    if (this.destroyed || !this.params || !this.wasEverJoined) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return;
+    }
+
+    const ws = this.ws;
+    const isStale =
+      !ws ||
+      ws.readyState === WebSocket.CLOSED ||
+      ws.readyState === WebSocket.CLOSING ||
+      Date.now() - this.lastPongMs > HEARTBEAT_TIMEOUT_MS;
+
+    if (isStale) {
+      if (this.reconnectTimer !== null) {
+        window.clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      this.reconnectAttempts = 0;
+      this.openSocket();
+    } else if (ws.readyState === WebSocket.OPEN) {
+      this.send({ type: 'PING', ts: Date.now() });
+    }
+  };
+
+  private bindLifecycleListeners(): void {
+    if (
+      this.lifecycleBound ||
+      typeof window === 'undefined' ||
+      typeof document === 'undefined'
+    ) {
+      return;
+    }
+    this.lifecycleBound = true;
+    document.addEventListener(
+      'visibilitychange',
+      this.handleVisibilityOrOnline,
+    );
+    window.addEventListener('online', this.handleVisibilityOrOnline);
+  }
+
+  private unbindLifecycleListeners(): void {
+    if (
+      !this.lifecycleBound ||
+      typeof window === 'undefined' ||
+      typeof document === 'undefined'
+    ) {
+      return;
+    }
+    this.lifecycleBound = false;
+    document.removeEventListener(
+      'visibilitychange',
+      this.handleVisibilityOrOnline,
+    );
+    window.removeEventListener('online', this.handleVisibilityOrOnline);
   }
 
   private clearTimers(): void {
@@ -140,11 +200,14 @@ export class RoomSocketClient {
     }
     this.ws = ws;
 
+    const connectTimeoutMs =
+      p.mode === 'join' ? JOIN_CONNECT_TIMEOUT_MS : CREATE_CONNECT_TIMEOUT_MS;
+
     this.connectTimer = window.setTimeout(() => {
       if (this.destroyed || this.ws !== ws || this.handshakeSettled) return;
       this.clearSocket();
       this.handleTransportDrop();
-    }, CONNECT_TIMEOUT_MS);
+    }, connectTimeoutMs);
 
     ws.onopen = () => {
       if (this.destroyed || this.ws !== ws) return;
@@ -232,7 +295,7 @@ export class RoomSocketClient {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (this.destroyed || this.ws !== ws) return;
       if (this.connectTimer !== null) {
         window.clearTimeout(this.connectTimer);
@@ -243,7 +306,7 @@ export class RoomSocketClient {
         this.heartbeatTimer = null;
       }
       this.ws = null;
-      this.handleTransportDrop();
+      this.handleTransportDrop(event.code);
     };
   }
 
@@ -265,11 +328,19 @@ export class RoomSocketClient {
     }, HEARTBEAT_INTERVAL_MS);
   }
 
-  private handleTransportDrop(): void {
+  private handleTransportDrop(closeCode?: number): void {
     if (this.destroyed || !this.params) return;
     const p = this.params;
 
     if (!this.wasEverJoined) {
+      if (p.mode === 'join' && closeCode === 4004) {
+        this.destroy();
+        p.onStatusChange(
+          'error',
+          `Không tìm thấy phòng "${p.roomCode}". Kiểm tra lại mã phòng hoặc bảo chủ phòng tạo phòng trước.`,
+        );
+        return;
+      }
       if (p.mode === 'create') {
         this.destroy();
         p.onStatusChange(
@@ -331,6 +402,7 @@ export class RoomSocketClient {
 
   destroy(): void {
     this.destroyed = true;
+    this.unbindLifecycleListeners();
     this.clearTimers();
     this.clearSocket();
   }

@@ -7,11 +7,15 @@ export interface Env {
   GAME_ROOM: DurableObjectNamespace;
 }
 
-const CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': '*',
-};
+function getCorsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin');
+  return {
+    'Access-Control-Allow-Origin': origin || '*',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': '*',
+    Vary: 'Origin',
+  };
+}
 
 const IDLE_CLEANUP_MS = 5 * 60_000;
 const DISCONNECTED_TURN_MS = 6_000;
@@ -35,8 +39,9 @@ export class GameRoom implements DurableObject {
   constructor(_state: DurableObjectState, _env: Env) {}
 
   async fetch(request: Request): Promise<Response> {
+    const cors = getCorsHeaders(request);
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: cors });
     }
 
     const url = new URL(request.url);
@@ -48,7 +53,7 @@ export class GameRoom implements DurableObject {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected Upgrade: websocket', {
         status: 426,
-        headers: CORS_HEADERS,
+        headers: cors,
       });
     }
 
@@ -289,6 +294,16 @@ export class GameRoom implements DurableObject {
     }
   }
 
+  private closeSoon(ws: WebSocket, code: number, reason: string): void {
+    setTimeout(() => {
+      try {
+        ws.close(code, reason);
+      } catch {
+        // socket already closed
+      }
+    }, 50);
+  }
+
   private handleMessage(ws: WebSocket, raw: string | ArrayBuffer): void {
     if (typeof raw !== 'string') return;
     let intent: ClientIntent;
@@ -339,11 +354,7 @@ export class GameRoom implements DurableObject {
             type: 'JOIN_REJECTED',
             reason: res.error || 'Không thể khôi phục ghế chủ phòng.',
           });
-          try {
-            ws.close(4003, 'Host rejoin rejected');
-          } catch {
-            // ignore
-          }
+          this.closeSoon(ws, 4003, 'Host rejoin rejected');
           return;
         }
         this.bindSession(ws, intent.playerId, res.seatIndex);
@@ -360,11 +371,7 @@ export class GameRoom implements DurableObject {
         type: 'ROOM_TAKEN',
         reason: 'Mã phòng đã được sử dụng.',
       });
-      try {
-        ws.close(4008, 'Room code already taken');
-      } catch {
-        // ignore
-      }
+      this.closeSoon(ws, 4008, 'Room code already taken');
       return;
     }
 
@@ -374,11 +381,7 @@ export class GameRoom implements DurableObject {
           type: 'JOIN_REJECTED',
           reason: `Không tìm thấy phòng "${code}". Kiểm tra lại mã phòng hoặc bảo chủ phòng tạo phòng trước.`,
         });
-        try {
-          ws.close(4004, 'Room not found');
-        } catch {
-          // ignore
-        }
+        this.closeSoon(ws, 4004, 'Room not found');
         return;
       }
 
@@ -392,11 +395,7 @@ export class GameRoom implements DurableObject {
           type: 'JOIN_REJECTED',
           reason: res.error || 'Không thể vào phòng.',
         });
-        try {
-          ws.close(4003, 'Join rejected');
-        } catch {
-          // ignore
-        }
+        this.closeSoon(ws, 4003, 'Join rejected');
         return;
       }
 
@@ -619,15 +618,16 @@ export class GameRoom implements DurableObject {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const cors = getCorsHeaders(request);
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: cors });
     }
 
     const url = new URL(request.url);
     if (url.pathname === '/' || url.pathname === '/health') {
       return Response.json(
         { ok: true, service: 'tien-len-worker' },
-        { headers: CORS_HEADERS },
+        { headers: cors },
       );
     }
 
@@ -635,7 +635,7 @@ export default {
     if (!wsMatch) {
       return Response.json(
         { ok: false, error: 'Not found' },
-        { status: 404, headers: CORS_HEADERS },
+        { status: 404, headers: cors },
       );
     }
 
@@ -643,14 +643,14 @@ export default {
     if (!/^[A-Z0-9]{4}$/.test(roomCode)) {
       return Response.json(
         { ok: false, error: 'Mã phòng phải gồm đúng 4 ký tự chữ/số.' },
-        { status: 400, headers: CORS_HEADERS },
+        { status: 400, headers: cors },
       );
     }
 
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected Upgrade: websocket', {
         status: 426,
-        headers: CORS_HEADERS,
+        headers: cors,
       });
     }
 

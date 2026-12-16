@@ -124,7 +124,7 @@ export function LandingScreen({
           Tiến Lên Online
         </h1>
         <p className="mt-1.5 text-center text-xs font-medium tracking-wide text-emerald-200/80 sm:text-sm">
-          Miền Nam &amp; Miền Trung · Chơi 4 người Online tức thì
+          Miền Nam &amp; Miền Trung · Chơi 4 người Online · Kết nối siêu tốc
         </p>
 
         {/* Invite Notification */}
@@ -316,6 +316,12 @@ export function LandingScreen({
           <BookOpen className="h-3.5 w-3.5 text-amber-300" />
           <span>Luật chơi Miền Nam &amp; Miền Trung</span>
         </button>
+        <span
+          id="build-version-tag"
+          className="mt-2 font-mono-code text-[11px] font-medium tracking-wider text-emerald-200/50"
+        >
+          v2.0-CF
+        </span>
       </motion.div>
 
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
